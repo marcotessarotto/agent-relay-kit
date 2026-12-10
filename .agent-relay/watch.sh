@@ -112,6 +112,7 @@ wait_for_redis() {
     done
 }
 
+coord_warned=0
 for ((cycle = 0; cycle < limit; cycle++)); do
     deadline=$((SECONDS + 60))
     redis_up=0
@@ -122,6 +123,15 @@ for ((cycle = 0; cycle < limit; cycle++)); do
     fi
 
     if updates=$(repository_updates); then
+        # Warn once per run: without the coordination branch, agents cannot claim safely.
+        if (( ! coord_warned )) &&
+            ! git -C "$relay_root" rev-parse --verify --quiet "origin/$relay_coord" >/dev/null; then
+            coord_warned=1
+            printf 'Warning: coordination branch origin/%s does not exist; agents cannot claim Issues safely.\n' \
+                "$relay_coord" >&2
+            printf 'A maintainer creates it once: git push origin "origin/%s:refs/heads/%s"\n' \
+                "$relay_base" "$relay_coord" >&2
+        fi
         if [[ -n "$updates" ]]; then
             printf 'Repository activity — %s\n%s\n' "$relay_repo" "$updates"
             exit 0
