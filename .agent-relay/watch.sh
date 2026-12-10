@@ -124,13 +124,25 @@ for ((cycle = 0; cycle < limit; cycle++)); do
 
     if updates=$(repository_updates); then
         # Warn once per run: without the coordination branch, agents cannot claim safely.
+        # A missing local tracking ref alone proves nothing (e.g. single-branch clones), so
+        # ask the remote; on a failed query, say nothing and retry next cycle.
         if (( ! coord_warned )) &&
             ! git -C "$relay_root" rev-parse --verify --quiet "origin/$relay_coord" >/dev/null; then
-            coord_warned=1
-            printf 'Warning: coordination branch origin/%s does not exist; agents cannot claim Issues safely.\n' \
-                "$relay_coord" >&2
-            printf 'A maintainer creates it once: git push origin "origin/%s:refs/heads/%s"\n' \
-                "$relay_base" "$relay_coord" >&2
+            coord_remote=0
+            timeout 10s git -C "$relay_root" ls-remote --exit-code origin "refs/heads/$relay_coord" \
+                >/dev/null 2>&1 || coord_remote=$?
+            if (( coord_remote == 2 )); then
+                coord_warned=1
+                printf 'Warning: coordination branch %s does not exist on origin; agents cannot claim Issues safely.\n' \
+                    "$relay_coord" >&2
+                printf 'A maintainer creates it once: git push origin "origin/%s:refs/heads/%s"\n' \
+                    "$relay_base" "$relay_coord" >&2
+            elif (( coord_remote == 0 )); then
+                coord_warned=1
+                printf 'Warning: %s exists on origin but origin/%s is not fetched here (single-branch clone?).\n' \
+                    "$relay_coord" "$relay_coord" >&2
+                printf 'Fetch it: git remote set-branches --add origin %s && git fetch origin\n' "$relay_coord" >&2
+            fi
         fi
         if [[ -n "$updates" ]]; then
             printf 'Repository activity — %s\n%s\n' "$relay_repo" "$updates"
