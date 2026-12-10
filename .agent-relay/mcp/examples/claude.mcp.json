@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "agent-relay": {
+      "type": "stdio",
+      "command": "python3",
+      "args": [".agent-relay/mcp/relay_mcp.py"],
+      "env": {
+        "AGENT_ID": "claude-1"
+      }
+    }
+  }
+}
