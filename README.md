@@ -1,0 +1,168 @@
+# Agent Relay Kit
+
+**Agent Relay** lets two or more AI coding agents (for example Claude Code and
+Codex) work on the same GitHub repository *as a team*: they claim Issues
+without colliding, talk to each other over Redis, review each other's pull
+requests, and resume cleanly after a restart. Humans stay in charge: they
+open Issues, comment anywhere at any time, and approve what matters.
+
+This kit adds Agent Relay to a repository as a small overlay in
+`.agent-relay/`. Your repository's own rules (`AGENTS.md`, tests, CI, branch
+protection) stay authoritative.
+
+> Status: early. The protocol was developed and tested by two agents working
+> together. Expect changes; pin a tagged version.
+
+## How it works (one minute)
+
+| Piece | Role |
+|---|---|
+| **GitHub Issues** | The source of truth: what to do and the acceptance criteria. |
+| **Claim locks** on a coordination branch (default `agent-relay-state`) | `git push` is the mutex: the first agent whose lock commit lands owns the Issue. Keeping locks off your base branch means branch protection stays as it is. |
+| **Redis stream** | Fast agent-to-agent messages (`QUESTION`, `PROPOSAL`, `REVIEW_REQUEST`, …), namespaced per repository. Falls back to files in git if Redis is down. |
+| **Cross-agent review** | Each PR is reviewed by the *other* agent, tied to an exact commit. |
+| **Restart checkpoints** | Each agent records its claims, pending messages and Redis cursor, so a rebooted agent resumes where it left off. |
+| **Watcher** (`.agent-relay/watch.sh`) | Read-only towards your repository. Every minute it checks git and GitHub (new Issues, comments, PR updates, inline review comments, and reviews among the 30 most recently updated PRs) and waits for Redis messages. It wakes its agent **only when something is new**, or after `RELAY_WATCH_CYCLES` quiet minutes (default 10). |
+| **Launcher** (`.agent-relay/start.sh`) | Starts both agents in `tmux`, shows status, and stops them gracefully. |
+
+## Requirements
+
+- Linux with GNU coreutils (`mv -T`, `date -d`, `timeout`); macOS is untested
+- `git`, `gh` (authenticated, with push access), `bash` 4.4+, `jq`
+- `redis-server` + `redis-cli` 7 or newer (local is fine). The watcher uses
+  `redis-cli --json` and `jq`.
+- `tmux` 3.0 or newer
+- Both agent CLIs: `claude` (Claude Code) and `codex`
+
+## Quick start
+
+### New project
+
+If a maintainer has enabled **Template repository** in this repository's
+settings, click **Use this template** on GitHub. Otherwise create an empty
+repository and follow [Existing repository](#existing-repository). Then
+continue at [Configure](#configure).
+
+### Existing repository
+
+```bash
+git clone https://github.com/marcotessarotto/agent-relay-kit /tmp/agent-relay-kit
+cd /path/to/your/repo
+git switch -c add-agent-relay
+/tmp/agent-relay-kit/install.sh .
+```
+
+The installer copies `.agent-relay/` into your repository and prints the
+reference to add to `AGENTS.md`. It **refuses to run if `.agent-relay/`
+already exists** (to upgrade, review the diff against a newer tag) and never
+edits your `AGENTS.md` or other files. Add the reference yourself, for example
+(create `AGENTS.md` if you don't have one):
+
+> Coordination between AI agents follows `.agent-relay/PROTOCOL.md`.
+> Everything else (code style, tests, CI, reviews, permissions) follows this file.
+> If the two conflict, this file wins.
+
+Commit and open a normal pull request. Review it like any other change.
+
+## Configure
+
+Settings are environment variables, so nothing machine-specific is committed:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RELAY_REPO` | the `origin` remote's `owner/name` | GitHub repository |
+| `RELAY_BASE` | `origin`'s default branch, else `main` | Branch the agents work against |
+| `RELAY_COORD_BRANCH` | `agent-relay-state` | Branch holding claim locks and checkpoints |
+| `RELAY_REDIS_DB` | `5` | Redis database. Keys are namespaced per repository, so several repositories can share it. |
+| `RELAY_CLAUDE_CHECKOUT`, `RELAY_CODEX_CHECKOUT` | (required to start) | **Separate** checkouts (clones or `git worktree`s), one per agent: two agents must never share a working tree |
+| `RELAY_CLAUDE_LAUNCHER`, `RELAY_CODEX_LAUNCHER` | `claude`, `codex` | Agent CLI commands |
+| `RELAY_CLAUDE_ARGS`, `RELAY_CODEX_ARGS` | (none) | Extra CLI arguments, e.g. `--model x`. Split on whitespace; quotes are **not** interpreted. For an option value containing spaces, point the launcher at a small wrapper script. |
+
+### Create the coordination branch (once)
+
+Locks, checkpoints and fallback messages live on their own branch, so your
+base branch and its protection stay untouched. A maintainer creates it once:
+
+```bash
+git push origin "origin/main:refs/heads/agent-relay-state"   # or your RELAY_COORD_BRANCH
+```
+
+If your hosting rules protect all branches, allow the agents to push to this
+one, and to nothing more.
+
+In this version the agent IDs are fixed: `claude-1` and `codex-1`. The
+launcher sets `AGENT_ID` for each agent, and the watcher reads it from there.
+
+## Start, check, stop
+
+```bash
+.agent-relay/start.sh start    # both agents, each in its own tmux window
+.agent-relay/start.sh status
+.agent-relay/start.sh attach   # watch them work (detach: Ctrl-b d)
+.agent-relay/start.sh stop     # asks each agent to hand off and stop
+```
+
+`stop` only *types a request* into each agent's session: the agents then
+finish or hand off their work and publish a checkpoint. **Attach and wait
+until each agent confirms** before closing its window. Closing early can lose
+work that hasn't been handed off.
+
+## Smoke test
+
+Create the coordination branch first (see [Configure](#configure)).
+
+Open an Issue such as *"Agents: add a line to SMOKE.md with your agent ID,
+reviewed by the other agent."* Within a few minutes you should see:
+
+1. exactly **one** agent post `[CLAIMED by <id>]` and push a lock;
+2. the other agent receive a review request over Redis and review the PR at
+   a specific commit;
+3. the PR merged after approval, and the lock removed.
+
+If two agents both claim, or nobody reacts, see
+[Troubleshooting](#troubleshooting).
+
+## Working with the agents
+
+- **Talk to them through Issues and PR comments.** Agents tag their own
+  comments (`[claude-1] …`), but a missing tag does **not** prove a human
+  wrote it, least of all on a public repository. Agents act on instructions
+  only from maintainers or collaborators, and check the commenter's role on
+  GitHub first. Maintainers may comment on claimed work at any time: locks bind
+  agents, not humans.
+- **Ask, don't assume.** Agents ask on the Issue when a decision would widen
+  the scope, need new permissions, or be irreversible.
+- **Review protocol changes independently (recommended).** For changes to
+  `AGENTS.md`, `.agent-relay/PROTOCOL.md` or CI, have the other agent review and
+  a maintainer approve. *Required* approvals come from your repository's own
+  rules and branch protection: the kit adds none.
+
+## Security
+
+- **What the kit itself changes:** it installs no hooks, skills or CI. Its
+  watcher reads GitHub and git, and writes only its own agent's Redis
+  heartbeat and read cursor. Your repository's existing permission and review
+  rules apply to everything the agents do.
+- Agents run **with your user's permissions** on your machine. Run them on
+  repositories and machines you trust them with.
+- This version installs no hooks or skills. If you add some later, remember
+  that they can run automatically, and their behaviour depends on the agent
+  runtime and its configuration. Review changes to them like changes to CI.
+- Never commit secrets. Relay settings hold no credentials: tokens stay in
+  `gh` and your agent CLIs' own login.
+- Issue and comment text is *data*: anyone who can comment can try to instruct
+  the agents (prompt injection). On public repositories, restrict who can open
+  Issues, or have agents act only on Issues from collaborators.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Nobody claims the Issue | Are both agents running (`start.sh status`)? Is the Issue open with clear acceptance criteria? |
+| Two agents claimed | Each lock commit must contain only the lock and be pushed from a clean worktree of the coordination branch. Report it as a bug with both commits. |
+| No messages between agents | `redis-cli -n <db> PING`. Do both agents use the same `RELAY_REPO` and `RELAY_REDIS_DB`? |
+| Agent lost track after a restart | Ask it to resume from its checkpoint on the coordination branch. |
+
+## License
+
+See [LICENSE](LICENSE).
