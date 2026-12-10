@@ -143,8 +143,8 @@ launcher there. Your laptop only needs an SSH client.
 3. **Keep your settings in a file** (for example `~/agent-relay.env` with the
    `export RELAY_...` lines) and `source` it in each SSH session: `start`,
    `status` and `stop` all need them.
-4. **Use an interactive SSH session.** A one-line `ssh vm 'command'` doesn't
-   load your shell setup, so `claude` (in `~/.local/bin`) or `codex` (for
+4. **Use an interactive SSH session.** A one-line `ssh vm 'command'` may not
+   load the same shell setup as an interactive login, so `claude` (in `~/.local/bin`) or `codex` (for
    example under nvm) may not be found ("launcher not found"). Either log in
    with plain `ssh vm` first (simplest), or set full paths:
    `export RELAY_CLAUDE_LAUNCHER=$HOME/.local/bin/claude RELAY_CODEX_LAUNCHER=$(command -v codex)`.
@@ -160,12 +160,15 @@ launcher there. Your laptop only needs an SSH client.
 6. **Pushes must not depend on your SSH connection.** If the agents push with
    keys *forwarded* from your laptop (`ssh -A`), their pushes fail as soon as
    you disconnect. Use `gh auth setup-git` (HTTPS) or a key stored on the VM.
-7. **Keep Redis private:** the distribution package listens on localhost only,
-   which is what the kit needs. Don't open its port to the network.
-8. **Test a disconnect once** before relying on long runs. Some VMs or hosting
-   policies stop a user's processes (and so the agents) at logout or after
-   idle time. On systemd hosts, `loginctl enable-linger $USER` prevents the
-   logout case. Other policies are up to your provider.
+7. **Keep Redis private:** the kit only needs Redis on localhost. Check its
+   bind address (`redis-cli CONFIG GET bind` should show only `127.0.0.1`
+   and/or `::1`) rather than assuming the package default, and don't open
+   its port to the network.
+8. **Test a disconnect once** before relying on long runs: start, disconnect,
+   reconnect, and run `start.sh status`. Some hosts stop a user's session
+   processes (and so tmux and the agents) at logout or after idle time. If
+   tmux is gone after you reconnect, check the host's session policy (on
+   systemd hosts, `KillUserProcesses` in `logind.conf`) or ask your provider.
 9. **After a VM reboot**, start the agents again with `start.sh start`. They
    resume from their checkpoints. If it says an agent may already be active,
    wait two minutes for the old presence keys to expire.
