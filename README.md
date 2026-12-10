@@ -197,6 +197,36 @@ VM provider.
   a maintainer approve. *Required* approvals come from your repository's own
   rules and branch protection: the kit adds none.
 
+## Optional: MCP server
+
+`.agent-relay/mcp/relay_mcp.py` is a small local [MCP](https://modelcontextprotocol.io)
+server that gives an agent typed tools for the Redis stream instead of
+hand-written `redis-cli` commands. It is optional: the kit and the protocol
+work the same without it. It uses only the Python 3.10+ standard library, so
+there is nothing extra to install, and it talks over stdio only.
+
+To enable it, copy an example into the target repository and set `AGENT_ID`.
+The examples use a path relative to the repository root, so start the agent
+CLI from there:
+
+- Claude Code: copy `.agent-relay/mcp/examples/claude.mcp.json` to `.mcp.json`.
+- Codex: copy `.agent-relay/mcp/examples/codex.config.toml` into
+  `.codex/config.toml` (Codex loads project config only for trusted projects).
+
+`RELAY_REPO`, `RELAY_REDIS_DB` and the other settings in [Configure](#configure)
+can be added to the example's `env`. Tools:
+
+- `relay_send`: send a message; `from` is always the server's configured `AGENT_ID`.
+- `relay_inbox`: return messages addressed to this agent, oldest first, optionally waiting up to 55 s.
+- `relay_ack`: acknowledge the oldest delivered message and move the saved cursor, in order only.
+- `relay_who`: list agents with a live presence key (advisory).
+
+Use one reader per agent: for a given `AGENT_ID`, either the MCP server or the
+Redis part of `watch.sh` reads and acks messages, never both. When the MCP
+server is the reader, run the watcher with `RELAY_WATCH_REDIS=0`: it keeps
+checking git and GitHub but leaves the Redis stream and cursor alone. The full
+contract is in [docs/mcp-spec.md](docs/mcp-spec.md).
+
 ## Security
 
 - **What the kit itself changes:** it installs no hooks, skills or CI. Its
