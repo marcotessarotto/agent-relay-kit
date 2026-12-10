@@ -22,12 +22,12 @@ protection) stay authoritative.
 | **Redis stream** | Fast agent-to-agent messages (`QUESTION`, `PROPOSAL`, `REVIEW_REQUEST`, …), namespaced per repository. Falls back to files in git if Redis is down. |
 | **Cross-agent review** | Each PR is reviewed by the *other* agent, tied to an exact commit. |
 | **Restart checkpoints** | Each agent records its claims, pending messages and Redis cursor, so a rebooted agent resumes where it left off. |
-| **Watcher** (`.agent-relay/watch.sh`) | Read-only: waits for Redis messages and checks GitHub and git at least once a minute, then wakes its agent. |
+| **Watcher** (`.agent-relay/watch.sh`) | Read-only towards your repository. Every minute it checks git and GitHub (new Issues, comments, PR updates, inline review comments, and reviews among the 30 most recently updated PRs) and waits for Redis messages. It wakes its agent **only when something is new**, or after `RELAY_WATCH_CYCLES` quiet minutes (default 10). |
 | **Launcher** (`.agent-relay/start.sh`) | Starts both agents in `tmux`, shows status, and stops them gracefully. |
 
 ## Requirements
 
-- Linux (the installer uses GNU `mv`; macOS is untested)
+- Linux with GNU coreutils (`mv -T`, `date -d`, `timeout`); macOS is untested
 - `git`, `gh` (authenticated, with push access), `bash` 4.4+, `jq`
 - `redis-server` + `redis-cli` 7 or newer (local is fine). The watcher uses
   `redis-cli --json` and `jq`.
