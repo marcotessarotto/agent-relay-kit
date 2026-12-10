@@ -38,8 +38,10 @@ protection) stay authoritative.
 
 ### New project
 
-Click **Use this template** on GitHub, clone your new repository, and continue
-at [Configure](#configure).
+If a maintainer has enabled **Template repository** in this repository's
+settings, click **Use this template** on GitHub. Otherwise create an empty
+repository and follow [Existing repository](#existing-repository). Then
+continue at [Configure](#configure).
 
 ### Existing repository
 
