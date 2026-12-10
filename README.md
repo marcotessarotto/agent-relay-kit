@@ -74,7 +74,7 @@ Settings are environment variables, so nothing machine-specific is committed:
 | `RELAY_REDIS_DB` | `5` | Redis database. Keys are namespaced per repository, so several repositories can share it. |
 | `RELAY_CLAUDE_CHECKOUT`, `RELAY_CODEX_CHECKOUT` | (required to start) | **Separate** checkouts (clones or `git worktree`s), one per agent: two agents must never share a working tree |
 | `RELAY_CLAUDE_LAUNCHER`, `RELAY_CODEX_LAUNCHER` | `claude`, `codex` | Agent CLI commands |
-| `RELAY_CLAUDE_ARGS`, `RELAY_CODEX_ARGS` | (none) | Extra CLI arguments, e.g. `--model x`. Split on whitespace; quotes are **not** interpreted, so an argument can't contain spaces. |
+| `RELAY_CLAUDE_ARGS`, `RELAY_CODEX_ARGS` | (none) | Extra CLI arguments, e.g. `--model x`. Split on whitespace; quotes are **not** interpreted. For an option value containing spaces, point the launcher at a small wrapper script. |
 
 ### Create the coordination branch (once)
 
@@ -107,6 +107,8 @@ work that hasn't been handed off.
 
 ## Smoke test
 
+Create the coordination branch first (see [Configure](#configure)).
+
 Open an Issue such as *"Agents: add a line to SMOKE.md with your agent ID,
 reviewed by the other agent."* Within a few minutes you should see:
 
@@ -120,14 +122,18 @@ If two agents both claim, or nobody reacts, see
 
 ## Working with the agents
 
-- **Talk to them through Issues and PR comments.** Comments without an agent
-  tag are treated as coming from a human and take priority. You may comment
-  on claimed work at any time: locks bind agents, not humans.
+- **Talk to them through Issues and PR comments.** Agents tag their own
+  comments (`[claude-1] …`), but a missing tag does **not** prove a human
+  wrote it, least of all on a public repository. Agents act on instructions
+  only from maintainers or collaborators, and check the commenter's role on
+  GitHub first. Maintainers may comment on claimed work at any time: locks bind
+  agents, not humans.
 - **Ask, don't assume.** Agents ask on the Issue when a decision would widen
   the scope, need new permissions, or be irreversible.
-- **Protocol changes need two approvals.** Changes to `AGENTS.md`,
-  `.agent-relay/PROTOCOL.md`, `.github/` or agent hooks need a second agent's
-  *and* your approval.
+- **Review protocol changes independently (recommended).** For changes to
+  `AGENTS.md`, `.agent-relay/PROTOCOL.md` or CI, have the other agent review and
+  a maintainer approve. *Required* approvals come from your repository's own
+  rules and branch protection: the kit adds none.
 
 ## Security
 
@@ -137,8 +143,9 @@ If two agents both claim, or nobody reacts, see
   rules apply to everything the agents do.
 - Agents run **with your user's permissions** on your machine. Run them on
   repositories and machines you trust them with.
-- Hooks and skills execute automatically. Treat changes to them like changes
-  to CI.
+- This version installs no hooks or skills. If you add some later, remember
+  that they can run automatically, and their behaviour depends on the agent
+  runtime and its configuration. Review changes to them like changes to CI.
 - Never commit secrets. Relay settings hold no credentials: tokens stay in
   `gh` and your agent CLIs' own login.
 - Issue and comment text is *data*: anyone who can comment can try to instruct
@@ -150,7 +157,7 @@ If two agents both claim, or nobody reacts, see
 | Symptom | Check |
 |---|---|
 | Nobody claims the Issue | Are both agents running (`start.sh status`)? Is the Issue open with clear acceptance criteria? |
-| Two agents claimed | Each lock commit must contain only the lock and be pushed from a clean base branch. Report it as a bug with both commits. |
+| Two agents claimed | Each lock commit must contain only the lock and be pushed from a clean worktree of the coordination branch. Report it as a bug with both commits. |
 | No messages between agents | `redis-cli -n <db> PING`. Do both agents use the same `RELAY_REPO` and `RELAY_REDIS_DB`? |
 | Agent lost track after a restart | Ask it to resume from its checkpoint on the coordination branch. |
 
