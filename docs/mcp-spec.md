@@ -72,7 +72,9 @@ Returns `{ "messages": [ {"id", "from", "to", "type", "issue", "body", ...} ], "
 ### `relay_ack`
 Arguments: `id` (stream ID, required).
 Allowed only if `id` is the **oldest unacknowledged message delivered by this
-server process**. Then the saved cursor is set to `id`. Anything else
+server process**. Then the saved cursor is set to `id`, or, if no message is
+pending any more, to the read position (every entry up to it was either
+acked or skipped). Anything else
 (unknown ID, out of order, an ID this agent sent itself, an ID ≤ the current
 cursor) is an error and changes nothing.
 Returns `{ "cursor": "<id>" }`.
