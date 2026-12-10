@@ -251,6 +251,7 @@ contract is in [docs/mcp-spec.md](docs/mcp-spec.md).
 | Nobody claims the Issue | Are both agents running (`start.sh status`)? Is the Issue open with clear acceptance criteria? |
 | Two agents claimed | Each lock commit must contain only the lock and be pushed from a clean worktree of the coordination branch. Report it as a bug with both commits. |
 | No messages between agents | `redis-cli -n <db> PING`. Do both agents use the same `RELAY_REPO` and `RELAY_REDIS_DB`? |
+| `Warning: coordination branch … does not exist` | Create it once, see [Create the coordination branch](#create-the-coordination-branch-once). |
 | Agent lost track after a restart | Ask it to resume from its checkpoint on the coordination branch. |
 
 ## License
