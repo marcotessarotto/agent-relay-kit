@@ -27,10 +27,11 @@ protection) stay authoritative.
 
 ## Requirements
 
-- `git`, `gh` (authenticated, with push access), `bash`, `python3`
-- `redis-server` + `redis-cli` (local is fine)
-- `tmux`
-- The agent CLIs you want to run, for example `claude` and/or `codex`
+- Linux (the installer uses GNU `mv`; macOS is untested)
+- `git`, `gh` (authenticated, with push access), `bash` 4.4+, `jq`
+- `redis-server` + `redis-cli` 7 or newer (local is fine)
+- `tmux` 3.0 or newer
+- Both agent CLIs: `claude` (Claude Code) and `codex`
 
 ## Quick start
 
@@ -74,8 +75,8 @@ Settings are environment variables, so nothing machine-specific is committed:
 | `RELAY_CLAUDE_LAUNCHER`, `RELAY_CODEX_LAUNCHER` | `claude`, `codex` | Agent CLI commands |
 | `RELAY_CLAUDE_ARGS`, `RELAY_CODEX_ARGS` | (none) | Extra CLI arguments, e.g. a model choice |
 
-Agent IDs default to `claude-1` and `codex-1`. The watcher takes the acting
-agent's ID from `AGENT_ID`.
+In this version the agent IDs are fixed: `claude-1` and `codex-1`. The
+launcher sets `AGENT_ID` for each agent, and the watcher reads it from there.
 
 ## Start, check, stop
 
