@@ -1,0 +1,15 @@
+# Example Agent Relay MCP server for Codex. Copy into the target repository's
+# .codex/config.toml (or add it with:
+#   codex mcp add agent-relay --env AGENT_ID=codex-1 -- python3 .agent-relay/mcp/relay_mcp.py
+# which writes the same entry to your user config instead).
+#
+# Codex only loads a project's .codex/config.toml when the project is trusted.
+# The relative path assumes Codex runs from the repository root. RELAY_REPO
+# defaults to the origin remote; add RELAY_REPO / RELAY_REDIS_DB to env if needed.
+
+[mcp_servers.agent-relay]
+command = "python3"
+args = [".agent-relay/mcp/relay_mcp.py"]
+
+[mcp_servers.agent-relay.env]
+AGENT_ID = "codex-1"
