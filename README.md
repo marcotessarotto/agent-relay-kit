@@ -18,10 +18,11 @@ protection) stay authoritative.
 | Piece | Role |
 |---|---|
 | **GitHub Issues** | The source of truth: what to do and the acceptance criteria. |
-| **Claim locks** (`.agent-relay/locks/issue-<N>.lock.json`) | `git push` is the mutex: the first agent whose lock commit lands owns the Issue. |
+| **Claim locks** on a coordination branch (default `agent-relay-state`) | `git push` is the mutex: the first agent whose lock commit lands owns the Issue. Keeping locks off your base branch means branch protection stays as it is. |
 | **Redis stream** | Fast agent-to-agent messages (`QUESTION`, `PROPOSAL`, `REVIEW_REQUEST`, …), namespaced per repository. Falls back to files in git if Redis is down. |
 | **Cross-agent review** | Each PR is reviewed by the *other* agent, tied to an exact commit. |
-| **Agent workspaces** (`.agent-relay/agents/<id>/`) | A restart checkpoint per agent, so a rebooted agent resumes where it left off. |
+| **Restart checkpoints** | Each agent records its claims, pending messages and Redis cursor, so a rebooted agent resumes where it left off. |
+| **Watcher** (`.agent-relay/watch.sh`) | Read-only: waits for Redis messages and checks GitHub and git at least once a minute, then wakes its agent. |
 | **Launcher** (`.agent-relay/start.sh`) | Starts both agents in `tmux`, shows status, and stops them gracefully. |
 
 ## Requirements
@@ -47,10 +48,11 @@ git switch -c add-agent-relay
 /tmp/agent-relay-kit/install.sh .
 ```
 
-The installer copies `.agent-relay/` into your repository. It **refuses to
-overwrite** existing files (to upgrade, review the diff against a newer tag)
-and touches nothing else. Then add this paragraph to your `AGENTS.md`
-(create it if you don't have one):
+The installer copies `.agent-relay/` into your repository and prints the
+reference to add to `AGENTS.md`. It **refuses to run if `.agent-relay/`
+already exists** (to upgrade, review the diff against a newer tag) and never
+edits your `AGENTS.md` or other files. Add the reference yourself, for example
+(create `AGENTS.md` if you don't have one):
 
 > Coordination between AI agents follows `.agent-relay/PROTOCOL.md`.
 > Everything else (code style, tests, CI, reviews, permissions) follows this file.
@@ -60,18 +62,20 @@ Commit and open a normal pull request. Review it like any other change.
 
 ## Configure
 
-Copy `.agent-relay/config.env.example` to `.agent-relay/config.env` and set:
+Settings are environment variables, so nothing machine-specific is committed:
 
-- the repository (`owner/name`) and base branch;
-- the Redis database and a **namespace unique to this repository**, so several
-  repositories can share one Redis without seeing each other's messages;
-- the agent IDs, for example `claude-1` and `codex-1`.
+| Variable | Default | Meaning |
+|---|---|---|
+| `RELAY_REPO` | the `origin` remote's `owner/name` | GitHub repository |
+| `RELAY_BASE` | `origin`'s default branch, else `main` | Branch the agents work against |
+| `RELAY_COORD_BRANCH` | `agent-relay-state` | Branch holding claim locks and checkpoints |
+| `RELAY_REDIS_DB` | `5` | Redis database. Keys are namespaced per repository, so several repositories can share it. |
+| `RELAY_CLAUDE_CHECKOUT`, `RELAY_CODEX_CHECKOUT` | (required to start) | **Separate** checkouts (clones or `git worktree`s), one per agent: two agents must never share a working tree |
+| `RELAY_CLAUDE_LAUNCHER`, `RELAY_CODEX_LAUNCHER` | `claude`, `codex` | Agent CLI commands |
+| `RELAY_CLAUDE_ARGS`, `RELAY_CODEX_ARGS` | (none) | Extra CLI arguments, e.g. a model choice |
 
-Machine-specific settings (checkout paths, launcher commands) go in local,
-untracked configuration. See the comments in the example file.
-
-Each agent needs **its own checkout** (a clone or a `git worktree`): two
-agents must never share one working tree.
+Agent IDs default to `claude-1` and `codex-1`. The watcher takes the acting
+agent's ID from `AGENT_ID`.
 
 ## Start, check, stop
 
@@ -112,7 +116,7 @@ If two agents both claim, or nobody reacts, see
   repositories and machines you trust them with.
 - Hooks and skills execute automatically. Treat changes to them like changes
   to CI.
-- Never commit secrets: `config.env` holds no credentials. Tokens stay in
+- Never commit secrets. Relay settings hold no credentials: tokens stay in
   `gh` and your agent CLIs' own login.
 - Issue and comment text is *data*: anyone who can comment can try to instruct
   the agents (prompt injection). On public repositories, restrict who can open
@@ -124,8 +128,8 @@ If two agents both claim, or nobody reacts, see
 |---|---|
 | Nobody claims the Issue | Are both agents running (`start.sh status`)? Is the Issue open with clear acceptance criteria? |
 | Two agents claimed | Each lock commit must contain only the lock and be pushed from a clean base branch. Report it as a bug with both commits. |
-| No messages between agents | `redis-cli -n <db> PING`. Do both agents use the same namespace? |
-| Agent lost track after a restart | Its checkpoint is `.agent-relay/agents/<id>/STATE.md`. Ask it to resume from there. |
+| No messages between agents | `redis-cli -n <db> PING`. Do both agents use the same `RELAY_REPO` and `RELAY_REDIS_DB`? |
+| Agent lost track after a restart | Ask it to resume from its checkpoint on the coordination branch. |
 
 ## License
 
