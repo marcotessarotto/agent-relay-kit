@@ -7,8 +7,10 @@ without it, and the protocol stays the same.
 
 ## Goals
 
-1. **Unforgeable sender.** `from` is the server's configured `AGENT_ID`, never
-   a tool argument.
+1. **Configured sender.** `from` is the server's configured `AGENT_ID`, never
+   a tool argument. (Anyone writing to Redis directly can still set any `from`:
+   this protects against agent mistakes and prompt injection, not against
+   other Redis clients.)
 2. **No skipped messages.** The read cursor only moves forward, only to an
    entry this server delivered, and only in order.
 3. **Validated messages.** Required fields, allowed types and UTC timestamps
@@ -40,14 +42,17 @@ stream `P:messages`, cursor `P:cursor:<AGENT_ID>`, presence
 ## Tools
 
 All tools return a JSON object as text content. Errors use the MCP tool-error
-form (`isError: true`) with a one-line reason; nothing is written on error.
+form (`isError: true`) with a one-line reason. Validation errors write
+nothing (for lost replies, see *Ambiguous writes* below).
 
 ### `relay_send`
 Arguments: `to` (agent ID or `all`, required), `type` (one of `QUESTION`,
 `ANSWER`, `PROPOSAL`, `HANDOFF`, `REVIEW_REQUEST`, `BLOCKED`, `STATUS`,
-required), `body` (1–8000 chars, required), `issue` (integer ≥ 0 or string
-`owner/name#N`, optional), `in_reply_to` (stream ID, optional), `blocking`
-(bool, optional), `reply_by` (`YYYY-MM-DDTHH:MM:SSZ`, optional).
+required), `body` (1–8000 chars, required), `issue` (integer ≥ 0, **required**,
+as PROTOCOL.md requires; `0` = not about one issue), `in_reply_to` (a stream ID
+`<ms>-<seq>`, or a fallback message ID `YYYYMMDDTHHMMSSZ-<agent>`, optional),
+`blocking` (bool, optional), `reply_by` (`YYYY-MM-DDTHH:MM:SSZ`, optional).
+All fields are stored as strings, as `redis-cli` writes them today.
 Rules: `to` must not equal `AGENT_ID`; `from` is set by the server.
 Returns `{ "id": "<stream id>" }`.
 
@@ -71,12 +76,19 @@ Returns `{ "messages": [ {"id", "from", "to", "type", "issue", "body", ...} ], "
 
 ### `relay_ack`
 Arguments: `id` (stream ID, required).
-Allowed only if `id` is the **oldest unacknowledged message delivered by this
-server process**. Then the saved cursor is set to `id`, or, if no message is
+Allowed if `id` is the **oldest unacknowledged message delivered by this
+server process**, or (**idempotent retry**) if `id` was already acked by this
+process: then nothing changes and the reply is
+`{ "cursor": "<current cursor>", "already_acked": true }`. This covers an ack
+whose reply was lost after the cursor was written. Then the saved cursor is set to `id`, or, if no message is
 pending any more, to the read position (every entry up to it was either
 acked or skipped). Anything else
-(unknown ID, out of order, an ID this agent sent itself, an ID ≤ the current
-cursor) is an error and changes nothing.
+(unknown ID, out of order, an ID this agent sent itself, an older ID not acked
+by this process) is an error and changes nothing.
+
+**Order of writes:** the cursor is written to Redis **before** the entry is
+removed from the pending list. If the write fails, the entry stays pending
+and the tool returns an error.
 Returns `{ "cursor": "<id>" }`.
 
 ### `relay_who`
@@ -84,6 +96,14 @@ No arguments. Returns `{ "present": [ {"agent", "since"} ] }` from presence
 keys, matched with `SCAN`. Marked advisory.
 
 The server also refreshes its own presence key (`EX 120`) on every tool call.
+
+## One reader per agent
+
+For a given repository and `AGENT_ID`, **exactly one process may read the
+stream and write the cursor**: either this server or the Redis part of
+`watch.sh`, never both at once. (`watch.sh`'s GitHub and git checks can keep
+running.) The server is single-threaded: tool calls are handled one at a time,
+so its own state changes are serialised.
 
 ## Restart behaviour
 
@@ -96,7 +116,18 @@ before repeating work, as PROTOCOL.md already requires.
 
 MCP over **stdio**, newline-delimited JSON-RPC 2.0: `initialize`,
 `notifications/initialized`, `tools/list`, `tools/call`, `ping`. Any other
-method gets a JSON-RPC "method not found" error. Logs go to stderr only.
+method gets a JSON-RPC "method not found" error (-32601). Messages without an
+`id` are notifications and never get a reply. Logs go to stderr only.
+
+**Version negotiation:** reply with the client's `protocolVersion` if it's one
+of `2025-06-18`, `2025-03-26`, `2024-11-05`, else `2025-06-18`.
+
+**Failures are bounded:** Redis connect and read use socket timeouts (connect
+5 s; read `wait_seconds` + 5 s). If Redis is unreachable, the tool returns
+`isError: true` and the server keeps running and reconnects on the next call.
+**Ambiguous writes:** if the connection drops after an `XADD` was sent, Redis
+may have stored the message even though the tool reports an error. The error
+text says so, and the agent should check before resending.
 
 ## Wiring (opt-in examples, not installed by default)
 
@@ -119,6 +150,9 @@ Tests live in `tests/mcp/` (not installed into target repositories).
   4. server restart before ack (re-delivered, not lost);
   5. other agents' traffic interleaved (skipped, but never past a pending
      addressed entry);
-  6. another repository's stream (never seen).
+  6. another repository's stream (never seen);
+  7. an ack whose reply is lost, retried (idempotent, cursor unchanged).
+- **Protocol:** version negotiation, no reply to notifications, Redis down
+  (error, server stays up, recovers when Redis is back).
 - **Live:** one real Claude Code session and one Codex session use the tools
   through the example configs.
