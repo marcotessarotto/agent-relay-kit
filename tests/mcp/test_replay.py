@@ -224,8 +224,11 @@ class ReplayIncidents(unittest.TestCase):
         self.assertTrue(is_error, f"ack of own ID accepted: {payload}")
         self.assertEqual(self.ns.cursor("agent-a"), before)
 
-        # Own message is never delivered back, and the ack stays rejected.
+        # Own message is never delivered back. Reading it may skip the cursor
+        # past it (spec rule 3), but acking it is still rejected and the ack
+        # itself changes nothing.
         self.assertEqual(a.inbox()["messages"], [])
+        before = self.ns.cursor("agent-a")
         _, is_error = a.call("relay_ack", {"id": own})
         self.assertTrue(is_error)
         self.assertEqual(self.ns.cursor("agent-a"), before)
