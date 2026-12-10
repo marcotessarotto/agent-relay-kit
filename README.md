@@ -122,6 +122,66 @@ reviewed by the other agent."* Within a few minutes you should see:
 If two agents both claim, or nobody reacts, see
 [Troubleshooting](#troubleshooting).
 
+## Running on a remote VM over SSH
+
+The kit works well on a Linux VM you reach over SSH: tmux keeps both agents
+running after you disconnect, and you reattach whenever you like. Install
+everything **on the VM** (both agent CLIs, `gh`, Redis, tmux), and run the
+launcher there. Your laptop only needs an SSH client.
+
+1. **Log in once, on the VM, as the user that will run the agents** (no
+   browser is needed on the VM):
+   - `gh auth login`: choose HTTPS and the one-time code, then open the URL on
+     your own computer. Then run `gh auth setup-git`.
+   - `claude`: on first start it prints a login URL to open on your computer.
+   - `codex login --device-auth`: device-code login for machines without a
+     browser, if your account supports it
+     ([Codex docs](https://learn.chatgpt.com/docs/auth#login-on-headless-devices)).
+2. **Check the tools in your SSH session:**
+   `command -v git gh tmux jq redis-cli claude codex`, `gh auth status` and
+   `redis-cli PING`.
+3. **Keep your settings in a file** (for example `~/agent-relay.env` with the
+   `export RELAY_...` lines) and `source` it in each SSH session: `start`,
+   `status` and `stop` all need them.
+4. **Use an interactive SSH session.** A one-line `ssh vm 'command'` may not
+   load the same shell setup as an interactive login, so `claude` (in `~/.local/bin`) or `codex` (for
+   example under nvm) may not be found ("launcher not found"). Either log in
+   with plain `ssh vm` first (simplest), or set full paths:
+   `export RELAY_CLAUDE_LAUNCHER=$HOME/.local/bin/claude RELAY_CODEX_LAUNCHER=$(command -v codex)`.
+   A full path isn't always enough: if `codex` was installed with npm/nvm it
+   is a Node script, so `node`'s directory must also be on `PATH`. The
+   launcher passes your current `PATH` to the agents, so run `start` from a
+   shell where `codex --version` works.
+   `attach` needs a terminal: use `ssh -t vm '...start.sh attach'` for a
+   one-liner.
+5. **Detach, don't quit:** in `attach`, press `Ctrl-b` then `d`. Closing the
+   SSH window also just detaches. If your *local* terminal also runs tmux,
+   press `Ctrl-b` twice to reach the VM's tmux.
+6. **Pushes must not depend on your SSH connection.** If the agents push with
+   keys *forwarded* from your laptop (`ssh -A`), their pushes fail as soon as
+   you disconnect. Use `gh auth setup-git` (HTTPS) or a key stored on the VM.
+7. **Keep Redis private:** the kit only needs Redis on localhost. Check its
+   bind address (`redis-cli CONFIG GET bind` should list only loopback
+   addresses, e.g. `127.0.0.1 -::1`, where `-` marks an optional address) rather than assuming the package default, and don't open
+   its port to the network.
+8. **Test a disconnect once** before relying on long runs: start, disconnect,
+   reconnect, and run `start.sh status`. Some hosts stop a user's session
+   processes (and so tmux and the agents) at logout or after idle time. If
+   tmux is gone after you reconnect, check the host's session policy (on
+   systemd hosts,
+   [`KillUserProcesses`](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html#KillUserProcesses=)
+   in `logind.conf`) or ask your provider.
+9. **After a VM reboot**, start the agents again with `start.sh start`. They
+   resume from their checkpoints. If it says an agent may already be active,
+   wait two minutes for the old presence keys to expire.
+
+What has been tested, and what hasn't: over **loopback SSH (to the same
+machine) with stand-in CLIs**, starting the agents, disconnecting, and finding
+them still running; `status` and `stop` from a new SSH session; and the two
+failures described above (`attach` without a terminal, a missing launcher on a
+bare `ssh vm 'command'`). Not tested: real agent CLIs over SSH, or any cloud
+VM provider.
+
 ## Working with the agents
 
 - **Talk to them through Issues and PR comments.** Agents tag their own
