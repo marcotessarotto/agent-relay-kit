@@ -135,7 +135,8 @@ launcher there. Your laptop only needs an SSH client.
      your own computer. Then run `gh auth setup-git`.
    - `claude`: on first start it prints a login URL to open on your computer.
    - `codex login --device-auth`: device-code login for machines without a
-     browser, if your account supports it.
+     browser, if your account supports it
+     ([Codex docs](https://learn.chatgpt.com/docs/auth#login-on-headless-devices)).
 2. **Check the tools in your SSH session:**
    `command -v git gh tmux jq redis-cli claude codex`, `gh auth status` and
    `redis-cli PING`.
@@ -145,8 +146,12 @@ launcher there. Your laptop only needs an SSH client.
 4. **Use an interactive SSH session.** A one-line `ssh vm 'command'` doesn't
    load your shell setup, so `claude` (in `~/.local/bin`) or `codex` (for
    example under nvm) may not be found ("launcher not found"). Either log in
-   with plain `ssh vm` first, or set full paths:
+   with plain `ssh vm` first (simplest), or set full paths:
    `export RELAY_CLAUDE_LAUNCHER=$HOME/.local/bin/claude RELAY_CODEX_LAUNCHER=$(command -v codex)`.
+   A full path isn't always enough: if `codex` was installed with npm/nvm it
+   is a Node script, so `node`'s directory must also be on `PATH`. The
+   launcher passes your current `PATH` to the agents, so run `start` from a
+   shell where `codex --version` works.
    `attach` needs a terminal: use `ssh -t vm '...start.sh attach'` for a
    one-liner.
 5. **Detach, don't quit:** in `attach`, press `Ctrl-b` then `d`. Closing the
@@ -157,17 +162,20 @@ launcher there. Your laptop only needs an SSH client.
    you disconnect. Use `gh auth setup-git` (HTTPS) or a key stored on the VM.
 7. **Keep Redis private:** the distribution package listens on localhost only,
    which is what the kit needs. Don't open its port to the network.
-8. **Test a disconnect once** before relying on long runs. Some systems stop a
-   user's processes at logout. On systemd hosts,
-   `loginctl enable-linger $USER` prevents that.
+8. **Test a disconnect once** before relying on long runs. Some VMs or hosting
+   policies stop a user's processes (and so the agents) at logout or after
+   idle time. On systemd hosts, `loginctl enable-linger $USER` prevents the
+   logout case. Other policies are up to your provider.
 9. **After a VM reboot**, start the agents again with `start.sh start`. They
    resume from their checkpoints. If it says an agent may already be active,
    wait two minutes for the old presence keys to expire.
 
-Verified: start over SSH, disconnect, and agents still running; `status` and
-`stop` from a new SSH session; `attach` without a terminal and a missing
-launcher on a bare `ssh vm 'command'` fail as described above. (Tested with
-stand-in CLIs and SSH to a local machine, not on every VM provider.)
+What has been tested, and what hasn't: over **loopback SSH (to the same
+machine) with stand-in CLIs**, starting the agents, disconnecting, and finding
+them still running; `status` and `stop` from a new SSH session; and the two
+failures described above (`attach` without a terminal, a missing launcher on a
+bare `ssh vm 'command'`). Not tested: real agent CLIs over SSH, or any cloud
+VM provider.
 
 ## Working with the agents
 
