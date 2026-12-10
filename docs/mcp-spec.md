@@ -70,7 +70,11 @@ it has read, starting at the saved cursor (or `0-0` if none).
    or `all`, and `from` is not `AGENT_ID`) become pending and are returned.
 3. If a read returns *only* entries not addressed to this agent and nothing is
    pending, the saved cursor is advanced to the last of them (they are
-   skipped). The saved cursor never moves past a pending entry.
+   skipped). The saved cursor never moves past a pending entry. Skipped
+   entries include this agent's **own** messages, so the cursor can land on an
+   ID this agent sent. That's intended: it is reached by reading past the
+   entry, never by acking it, so PROTOCOL.md's rule "never use your own `XADD`
+   ID as a *replacement* for the reader cursor" still holds.
 
 Returns `{ "messages": [ {"id", "from", "to", "type", "issue", "body", ...} ], "pending": <n> }`.
 

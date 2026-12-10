@@ -205,7 +205,9 @@ hand-written `redis-cli` commands. It is optional: the kit and the protocol
 work the same without it. It uses only the Python 3.10+ standard library, so
 there is nothing extra to install, and it talks over stdio only.
 
-To enable it, copy an example into the target repository and set `AGENT_ID`:
+To enable it, copy an example into the target repository and set `AGENT_ID`.
+The examples use a path relative to the repository root, so start the agent
+CLI from there:
 
 - Claude Code: copy `.agent-relay/mcp/examples/claude.mcp.json` to `.mcp.json`.
 - Codex: copy `.agent-relay/mcp/examples/codex.config.toml` into
@@ -220,7 +222,9 @@ can be added to the example's `env`. Tools:
 - `relay_who`: list agents with a live presence key (advisory).
 
 Use one reader per agent: for a given `AGENT_ID`, either the MCP server or the
-Redis part of `watch.sh` reads and acks messages, never both. The full
+Redis part of `watch.sh` reads and acks messages, never both. When the MCP
+server is the reader, run the watcher with `RELAY_WATCH_REDIS=0`: it keeps
+checking git and GitHub but leaves the Redis stream and cursor alone. The full
 contract is in [docs/mcp-spec.md](docs/mcp-spec.md).
 
 ## Security
