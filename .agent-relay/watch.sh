@@ -11,6 +11,10 @@ command -v jq >/dev/null || relay_fail 'Install jq to read observations.'
 state=$(git -C "$relay_root" rev-parse --path-format=absolute --git-path "agent-relay-$agent.watch")
 cursor_key="$relay_prefix:cursor:$agent"
 limit=${RELAY_WATCH_CYCLES:-10}
+# RELAY_WATCH_REDIS=0: don't read the Redis stream or write the cursor (use it
+# when the MCP server is this agent's reader); git and GitHub checks still run.
+watch_redis=${RELAY_WATCH_REDIS:-1}
+[[ "$watch_redis" == 0 || "$watch_redis" == 1 ]] || relay_fail 'RELAY_WATCH_REDIS must be 0 or 1.'
 [[ "$limit" =~ ^([1-9]|[1-5][0-9]|60)$ ]] || relay_fail 'RELAY_WATCH_CYCLES must be 1–60.'
 
 github_updates() {
@@ -126,6 +130,10 @@ for ((cycle = 0; cycle < limit; cycle++)); do
         printf 'Repository check incomplete. Retrying from the last successful observation.\n' >&2
     fi
 
+    if [[ "$watch_redis" == 0 ]]; then
+        if (( SECONDS < deadline )); then sleep "$((deadline - SECONDS))"; fi
+        continue
+    fi
     if (( redis_up )) && messages=$(wait_for_redis); then
         if [[ -n "$messages" ]]; then
             printf 'Redis IPC — handle these entries before saving last_seen\n%s\n' "$messages"
