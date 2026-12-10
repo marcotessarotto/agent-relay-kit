@@ -168,7 +168,9 @@ launcher there. Your laptop only needs an SSH client.
    reconnect, and run `start.sh status`. Some hosts stop a user's session
    processes (and so tmux and the agents) at logout or after idle time. If
    tmux is gone after you reconnect, check the host's session policy (on
-   systemd hosts, `KillUserProcesses` in `logind.conf`) or ask your provider.
+   systemd hosts,
+   [`KillUserProcesses`](https://www.freedesktop.org/software/systemd/man/latest/logind.conf.html#KillUserProcesses=)
+   in `logind.conf`) or ask your provider.
 9. **After a VM reboot**, start the agents again with `start.sh start`. They
    resume from their checkpoints. If it says an agent may already be active,
    wait two minutes for the old presence keys to expire.
