@@ -53,14 +53,21 @@ Returns `{ "id": "<stream id>" }`.
 
 ### `relay_inbox`
 Arguments: `wait_seconds` (0–55, default 0), `max` (1–50, default 10).
-Reads from the saved cursor (or from the last delivered ID, if newer in this
-session) with `XREAD BLOCK`. Entries **not** addressed to this agent (`to` not
-`AGENT_ID`/`all`, or `from == AGENT_ID`) are skipped. The server may
-advance the saved cursor past a run of such entries **only if no addressed
-entry is pending before them**. Returns
-`{ "messages": [ {"id", "from", "to", "type", "issue", "body", ...} ], "pending": <n> }`.
-Delivered messages stay *unacknowledged*: calling `relay_inbox` again
-returns the same messages until they're acked (at-least-once).
+The server keeps, in memory, the list of messages it has delivered but that
+haven't been acked yet (*pending*), and a *read position*: the last stream ID
+it has read, starting at the saved cursor (or `0-0` if none).
+
+1. If messages are pending, return them (up to `max`) **without reading
+   Redis**. Unacked messages are always returned again (at-least-once).
+2. Otherwise `XREAD COUNT <max> BLOCK <wait_seconds*1000> STREAMS <stream> <read position>`
+   (no `BLOCK` when `wait_seconds` is 0). Advance the read position to the
+   last entry read. Entries **addressed to this agent** (`to` is `AGENT_ID`
+   or `all`, and `from` is not `AGENT_ID`) become pending and are returned.
+3. If a read returns *only* entries not addressed to this agent and nothing is
+   pending, the saved cursor is advanced to the last of them (they are
+   skipped). The saved cursor never moves past a pending entry.
+
+Returns `{ "messages": [ {"id", "from", "to", "type", "issue", "body", ...} ], "pending": <n> }`.
 
 ### `relay_ack`
 Arguments: `id` (stream ID, required).
@@ -92,11 +99,14 @@ method gets a JSON-RPC "method not found" error. Logs go to stderr only.
 ## Wiring (opt-in examples, not installed by default)
 
 - Claude Code: `.mcp.json` example with `command: python3`,
-  `args: [".agent-relay/mcp/relay_mcp.py"]`, and `env` for `AGENT_ID`.
+  `args: [".agent-relay/mcp/relay_mcp.py"]` (the server file lives in
+  `.agent-relay/mcp/`, so the installer copies it), and `env` for `AGENT_ID`.
 - Codex: `.codex/config.toml` example (`[mcp_servers.agent-relay]`), which
   requires a trusted project.
 
 ## Tests (must pass before merge)
+
+Tests live in `tests/mcp/` (not installed into target repositories).
 
 - **Unit:** validation, cursor rules, key names, JSON-RPC framing, against a
   scratch Redis DB and namespace.
