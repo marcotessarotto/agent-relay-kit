@@ -161,8 +161,8 @@ launcher there. Your laptop only needs an SSH client.
    keys *forwarded* from your laptop (`ssh -A`), their pushes fail as soon as
    you disconnect. Use `gh auth setup-git` (HTTPS) or a key stored on the VM.
 7. **Keep Redis private:** the kit only needs Redis on localhost. Check its
-   bind address (`redis-cli CONFIG GET bind` should show only `127.0.0.1`
-   and/or `::1`) rather than assuming the package default, and don't open
+   bind address (`redis-cli CONFIG GET bind` should list only loopback
+   addresses, e.g. `127.0.0.1 -::1`, where `-` marks an optional address) rather than assuming the package default, and don't open
    its port to the network.
 8. **Test a disconnect once** before relying on long runs: start, disconnect,
    reconnect, and run `start.sh status`. Some hosts stop a user's session
