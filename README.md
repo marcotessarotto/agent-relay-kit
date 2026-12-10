@@ -29,7 +29,8 @@ protection) stay authoritative.
 
 - Linux (the installer uses GNU `mv`; macOS is untested)
 - `git`, `gh` (authenticated, with push access), `bash` 4.4+, `jq`
-- `redis-server` + `redis-cli` 7 or newer (local is fine)
+- `redis-server` + `redis-cli` 7 or newer (local is fine). The watcher uses
+  `redis-cli --json` and `jq`.
 - `tmux` 3.0 or newer
 - Both agent CLIs: `claude` (Claude Code) and `codex`
 
@@ -73,7 +74,19 @@ Settings are environment variables, so nothing machine-specific is committed:
 | `RELAY_REDIS_DB` | `5` | Redis database. Keys are namespaced per repository, so several repositories can share it. |
 | `RELAY_CLAUDE_CHECKOUT`, `RELAY_CODEX_CHECKOUT` | (required to start) | **Separate** checkouts (clones or `git worktree`s), one per agent: two agents must never share a working tree |
 | `RELAY_CLAUDE_LAUNCHER`, `RELAY_CODEX_LAUNCHER` | `claude`, `codex` | Agent CLI commands |
-| `RELAY_CLAUDE_ARGS`, `RELAY_CODEX_ARGS` | (none) | Extra CLI arguments, e.g. a model choice |
+| `RELAY_CLAUDE_ARGS`, `RELAY_CODEX_ARGS` | (none) | Extra CLI arguments, e.g. `--model x`. Split on whitespace; quotes are **not** interpreted, so an argument can't contain spaces. |
+
+### Create the coordination branch (once)
+
+Locks, checkpoints and fallback messages live on their own branch, so your
+base branch and its protection stay untouched. A maintainer creates it once:
+
+```bash
+git push origin "origin/main:refs/heads/agent-relay-state"   # or your RELAY_COORD_BRANCH
+```
+
+If your hosting rules protect all branches, allow the agents to push to this
+one, and to nothing more.
 
 In this version the agent IDs are fixed: `claude-1` and `codex-1`. The
 launcher sets `AGENT_ID` for each agent, and the watcher reads it from there.
@@ -86,6 +99,11 @@ launcher sets `AGENT_ID` for each agent, and the watcher reads it from there.
 .agent-relay/start.sh attach   # watch them work (detach: Ctrl-b d)
 .agent-relay/start.sh stop     # asks each agent to hand off and stop
 ```
+
+`stop` only *types a request* into each agent's session: the agents then
+finish or hand off their work and publish a checkpoint. **Attach and wait
+until each agent confirms** before closing its window. Closing early can lose
+work that hasn't been handed off.
 
 ## Smoke test
 
@@ -113,6 +131,10 @@ If two agents both claim, or nobody reacts, see
 
 ## Security
 
+- **What the kit itself changes:** it installs no hooks, skills or CI. Its
+  watcher reads GitHub and git, and writes only its own agent's Redis
+  heartbeat and read cursor. Your repository's existing permission and review
+  rules apply to everything the agents do.
 - Agents run **with your user's permissions** on your machine. Run them on
   repositories and machines you trust them with.
 - Hooks and skills execute automatically. Treat changes to them like changes
