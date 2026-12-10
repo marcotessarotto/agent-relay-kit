@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Observe new repository activity and wait for addressed Redis messages.
+set -euo pipefail
+
+relay_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+source "$relay_dir/lib.sh"
+agent=${AGENT_ID:?'Set AGENT_ID to your stable coordinator ID.'}
+[[ "$agent" =~ ^[[:alnum:]_.-]+$ ]] || relay_fail 'Invalid AGENT_ID.'
+command -v jq >/dev/null || relay_fail 'Install jq to read observations.'
+
+state=$(git -C "$relay_root" rev-parse --path-format=absolute --git-path "agent-relay-$agent.watch")
+cursor_key="$relay_prefix:cursor:$agent"
+limit=${RELAY_WATCH_CYCLES:-10}
+[[ "$limit" =~ ^([1-9]|[1-5][0-9]|60)$ ]] || relay_fail 'RELAY_WATCH_CYCLES must be 1–60.'
+
+github_updates() {
+    local since=$1 pulls
+    timeout 10s gh api --paginate --slurp \
+        "repos/$relay_repo/issues?state=all&since=$since&per_page=100" |
+        jq -c '.[][] | select(.pull_request == null) | {kind: "issue", number, title, state, url: .html_url}' ||
+        return 1
+    timeout 10s gh api --paginate --slurp \
+        "repos/$relay_repo/issues/comments?since=$since&per_page=100" |
+        jq -c '.[][] | {kind: "comment", url: .html_url, date: .updated_at}' ||
+        return 1
+    timeout 10s gh api --paginate --slurp \
+        "repos/$relay_repo/pulls/comments?since=$since&per_page=100" |
+        jq -c '.[][] | {kind: "inline review comment", url: .html_url, date: .updated_at}' ||
+        return 1
+    pulls=$(timeout 10s gh api graphql -f owner="${relay_repo%/*}" -f name="${relay_repo#*/}" -f query='
+      query($owner: String!, $name: String!) {
+        repository(owner: $owner, name: $name) {
+          pullRequests(first: 30, orderBy: {field: UPDATED_AT, direction: DESC}) {
+            nodes {
+              number title state url updatedAt headRefOid
+              reviews(last: 10) { nodes { submittedAt state url } }
+            }
+          }
+        }
+      }') || return 1
+    jq -ce --arg since "$since" '
+      .data.repository.pullRequests.nodes
+      | [
+          (.[] | select(.updatedAt > $since) |
+            {kind: "pull request", number, title, state, url, head: .headRefOid}),
+          (.[] | .number as $pr | .reviews.nodes[] |
+            select(.submittedAt != null and .submittedAt > $since) |
+            {kind: "review", number: $pr, state, url, date: .submittedAt})
+        ]
+    ' <<< "$pulls" | jq -c '.[]'
+}
+
+repository_updates() {
+    local since previous_base='' previous_coord='' cutoff base coord notes='' temporary
+    since=$(date -u -d '1 minute ago' +%FT%TZ)
+    if [[ -s "$state" ]]; then
+        read -r since previous_base previous_coord < "$state"
+    fi
+    # Leave a one-second overlap for events that share the observation timestamp.
+    cutoff=$(date -u -d '1 second ago' +%FT%TZ)
+    timeout 10s git -C "$relay_root" fetch --quiet origin || return 1
+    base=$(git -C "$relay_root" rev-parse --verify "origin/$relay_base" 2>/dev/null || printf '%s' '-')
+    coord=$(git -C "$relay_root" rev-parse --verify "origin/$relay_coord" 2>/dev/null || printf '%s' '-')
+    if [[ "${RELAY_OFFLINE:-0}" != 1 ]]; then
+        notes=$(github_updates "$since") || return 1
+    else
+        cutoff=$since
+    fi
+    if [[ -n "$previous_base" && "$base" != "$previous_base" ]]; then
+        printf 'Base branch changed: %s %s\n' "$relay_base" "$base"
+    fi
+    if [[ -n "$previous_coord" && "$coord" != "$previous_coord" ]]; then
+        printf 'Coordination branch changed: %s %s\n' "$relay_coord" "$coord"
+    fi
+    if [[ -n "$notes" ]]; then printf '%s\n' "$notes"; fi
+    temporary=$(mktemp "$state.XXXXXX") || return 1
+    printf '%s %s %s\n' "$cutoff" "$base" "$coord" > "$temporary" || return 1
+    mv -T -- "$temporary" "$state"
+}
+
+wait_for_redis() {
+    local cursor block result snapshot
+    cursor=$(relay_redis -e --raw GET "$cursor_key") || return 1
+    cursor=${cursor:-0-0}
+    [[ "$cursor" =~ ^[0-9]+-[0-9]+$ ]] || relay_fail 'Invalid Redis cursor; reconcile it before watching.'
+    while (( SECONDS < deadline )); do
+        block=$(((deadline - SECONDS) * 1000))
+        if (( block <= 0 )); then break; fi
+        result=$(relay_redis -e --json XREAD COUNT 100 BLOCK "$block" STREAMS "$relay_stream" "$cursor") ||
+            return 1
+        [[ "$result" != null ]] || break
+
+        snapshot=$(jq -ce --arg stream "$relay_stream" --arg agent "$agent" '
+            .[$stream] as $entries |
+            {last_seen: $entries[-1][0], messages: [
+              $entries[] | .[0] as $id | .[1] as $fields |
+              (reduce range(0; $fields | length; 2) as $i ({}; .[$fields[$i]] = $fields[$i+1])) as $m |
+              select(($m.to == $agent or $m.to == "all") and $m.from != $agent) |
+              {id: $id, fields: $m}
+            ]}
+        ' <<< "$result") || return 1
+        cursor=$(jq -er '.last_seen | select(test("^[0-9]+-[0-9]+$"))' <<< "$snapshot") || return 1
+        if jq -e '.messages | length > 0' >/dev/null <<< "$snapshot"; then
+            printf '%s\n' "$snapshot"
+            break
+        fi
+        relay_redis -e SET "$cursor_key" "$cursor" >/dev/null || return 1
+    done
+}
+
+for ((cycle = 0; cycle < limit; cycle++)); do
+    deadline=$((SECONDS + 60))
+    redis_up=0
+    if command -v redis-cli >/dev/null &&
+        [[ $(relay_redis PING 2>/dev/null) == PONG ]] &&
+        relay_redis -e SET "$relay_prefix:presence:$agent" "$(date -u +%FT%TZ)" EX 120 >/dev/null; then
+        redis_up=1
+    fi
+
+    if updates=$(repository_updates); then
+        if [[ -n "$updates" ]]; then
+            printf 'Repository activity — %s\n%s\n' "$relay_repo" "$updates"
+            exit 0
+        fi
+    else
+        printf 'Repository check incomplete. Retrying from the last successful observation.\n' >&2
+    fi
+
+    if (( redis_up )) && messages=$(wait_for_redis); then
+        if [[ -n "$messages" ]]; then
+            printf 'Redis IPC — handle these entries before saving last_seen\n%s\n' "$messages"
+            exit 0
+        fi
+    else
+        printf 'Redis IPC unavailable. Check fallback messages on origin/%s.\n' "$relay_coord"
+        git -C "$relay_root" ls-tree -r --name-only "origin/$relay_coord" -- .agent-relay/messages/ 2>/dev/null ||
+            true
+        if (( SECONDS < deadline )); then sleep "$((deadline - SECONDS))"; fi
+        exit 0
+    fi
+done
