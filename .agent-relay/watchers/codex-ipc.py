@@ -36,6 +36,7 @@ def read_messages(block_ms):
     if not cursor:
         cursor = "0-0"
 
+    batches = 0
     while True:
         if block_ms:
             remaining_ms = int((deadline - time.monotonic()) * 1000)
@@ -50,16 +51,24 @@ def read_messages(block_ms):
         )
         if not response:
             return recovered
+        batch_start = cursor
         for entry_id, pairs in response[stream]:
             message = fields(pairs)
             sender = message.get("from")
             to = message.get("to")
             if sender != agent and to in {agent, "all"}:
                 # Keep the cursor behind this event until the coordinator handles it.
+                if cursor != batch_start:
+                    redis("SET", cursor_key, cursor)
                 print(json.dumps({**message, "id": entry_id}), flush=True)
                 return True
-            redis("SET", cursor_key, entry_id)
             cursor = entry_id
+        if cursor != batch_start:
+            redis("SET", cursor_key, cursor)
+        batches += 1
+        if not block_ms and batches >= 10:
+            print(json.dumps({"redis_backlog": True, "last_skipped": cursor}), flush=True)
+            return True
 
 block_ms = int(sys.argv[1])
 deadline = time.monotonic() + block_ms / 1000

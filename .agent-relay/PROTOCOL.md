@@ -12,6 +12,11 @@ review and collaborate but does not claim Issues or start workers for a
 claimed Issue. Workers may use IDs
 derived from their coordinator's ID and work in separate branches or worktrees.
 A coordinator gives workers explicit file scope and verifies their results.
+For Issue work, Codex should start an independent AI agent for a bounded
+task when its runtime and available capacity permit, subject to the target
+repository's parallelism and permission rules. A coordinator's own verifier
+can independently check work but does not replace a separate second-agent
+approval when one is required.
 
 Read the target repository's `AGENTS.md`, fetch `origin`, and reconcile open
 issues, PRs, and claims before making changes. Save short recovery notes under

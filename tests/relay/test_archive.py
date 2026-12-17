@@ -227,6 +227,28 @@ else:
         cursor = run('redis-cli', '-n', '5', '--raw', 'GET', prefix + ':cursor:codex-1', env=env).stdout.strip()
         self.assertEqual(cursor, skipped)
 
+    def test_codex_nonblocking_ipc_caps_backlog_and_resumes(self):
+        state = self.root / 'ipc-state'
+        state.mkdir()
+        prefix = 'agent-relay:v1:test/project'
+        env = self.env | {'RELAY_STREAM': prefix + ':messages', 'RELAY_PREFIX': prefix,
+                          'RELAY_REDIS_DB': '5', 'RELAY_WATCH_STATE_DIR': str(state)}
+        fields = ['XADD', prefix + ':messages', '*', 'from', 'claude-1', 'to', 'gemini-1', 'type', 'STATUS', 'body', 'skip']
+        wire = '*' + str(len(fields)) + '\r\n' + ''.join('$' + str(len(x.encode())) + '\r\n' + x + '\r\n' for x in fields)
+        subprocess.run(['redis-cli', '-n', '5', '--pipe'], input=wire * 1100, env=env, text=True, check=True, capture_output=True)
+        target = run('redis-cli', '-n', '5', '--raw', 'XADD', prefix + ':messages', '*', 'from', 'gemini-1', 'to', 'codex-1', 'type', 'QUESTION', 'body', 'pending', env=env).stdout.strip()
+        entries = json.loads(run('redis-cli', '-n', '5', '--json', 'XRANGE', prefix + ':messages', '-', '+', env=env).stdout)
+        first = subprocess.run(['python3', '.agent-relay/watchers/codex-ipc.py', '0'], cwd=self.repo, env=env, text=True, capture_output=True)
+        self.assertEqual(first.returncode, 10)
+        self.assertTrue(json.loads(first.stdout)['redis_backlog'])
+        cursor = run('redis-cli', '-n', '5', '--raw', 'GET', prefix + ':cursor:codex-1', env=env).stdout.strip()
+        self.assertEqual(cursor, entries[999][0])
+        second = subprocess.run(['python3', '.agent-relay/watchers/codex-ipc.py', '0'], cwd=self.repo, env=env, text=True, capture_output=True)
+        self.assertEqual(second.returncode, 10)
+        self.assertEqual(json.loads(second.stdout)['id'], target)
+        cursor = run('redis-cli', '-n', '5', '--raw', 'GET', prefix + ':cursor:codex-1', env=env).stdout.strip()
+        self.assertEqual(cursor, entries[1099][0])
+
 
 if __name__ == '__main__':
     unittest.main()
