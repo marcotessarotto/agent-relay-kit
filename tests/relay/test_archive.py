@@ -170,6 +170,27 @@ class ArchiveTest(unittest.TestCase):
         cursor = run('redis-cli', '-n', '5', '--raw', 'GET', 'agent-relay:v1:test/project:cursor:claude-1', env=env).stdout.strip()
         self.assertNotEqual(cursor, target)
 
+    def test_background_watcher_signals_and_resumes_long_backlog(self):
+        env = self.env | {'RELAY_OFFLINE': '1', 'AGENT_ID': 'claude-1', 'RELAY_WATCH_CYCLES': '1', 'RELAY_WATCH_INTERVAL': '5'}
+        base = run('git', '--git-dir', str(self.bare), 'rev-parse', 'main').stdout.strip()
+        coord = run('git', '--git-dir', str(self.bare), 'rev-parse', 'agent-relay-state').stdout.strip()
+        state = self.repo / '.git' / 'agent-relay-claude-1.watch'
+        state.write_text('2026-01-01T00:00:00Z ' + base + ' ' + coord + '\n')
+        (self.repo / 'change.txt').write_text('change')
+        run('git', 'add', 'change.txt', cwd=self.repo)
+        run('git', 'commit', '-m', 'change', cwd=self.repo)
+        run('git', 'push', 'origin', 'main:main', cwd=self.repo)
+        stream = 'agent-relay:v1:test/project:messages'
+        fields = ['XADD', stream, '*', 'from', 'codex-1', 'to', 'gemini-1', 'type', 'STATUS', 'body', 'skip']
+        wire = '*' + str(len(fields)) + '\r\n' + ''.join('$' + str(len(x.encode())) + '\r\n' + x + '\r\n' for x in fields)
+        subprocess.run(['redis-cli', '-n', '5', '--pipe'], input=wire * 1100, env=env, text=True, check=True, capture_output=True)
+        target = run('redis-cli', '-n', '5', '--raw', 'XADD', stream, '*', 'from', 'codex-1', 'to', 'claude-1', 'type', 'QUESTION', 'body', 'pending', env=env).stdout.strip()
+        first = run('bash', '.agent-relay/watchers/claude.sh', cwd=self.repo, env=env)
+        self.assertIn('"more":true', first.stdout)
+        self.assertNotIn(target, first.stdout)
+        second = run('bash', '.agent-relay/watchers/claude.sh', cwd=self.repo, env=env)
+        self.assertIn(target, second.stdout)
+
     def test_codex_review_scan_is_bounded_and_resumes(self):
         gh = self.bin / 'gh'
         gh.write_text('''#!/usr/bin/env python3
