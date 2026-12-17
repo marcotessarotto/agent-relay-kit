@@ -13,7 +13,7 @@ case $1 in
 esac
 relay_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$relay_dir/lib.sh"
-command -v tmux >/dev/null || relay_fail 'Install tmux or start both CLIs manually.'
+command -v tmux >/dev/null || relay_fail 'Install tmux or start the CLIs manually.'
 session="relay-$(printf '%s' "$relay_repo" | git hash-object --stdin)"
 target="=$session"
 stop_prompt='Prepare to stop. Finish or hand off active work and reviews, announce it to other agents, and publish your recovery checkpoint. Stop your watch loop and tell me when I can close this session.'
@@ -27,10 +27,12 @@ case $1 in
         fi
         claude_dir=${RELAY_CLAUDE_CHECKOUT:?'Set RELAY_CLAUDE_CHECKOUT.'}
         codex_dir=${RELAY_CODEX_CHECKOUT:?'Set RELAY_CODEX_CHECKOUT.'}
+        gemini_dir=${RELAY_GEMINI_CHECKOUT:?'Set RELAY_GEMINI_CHECKOUT.'}
         claude_dir=$(cd -- "$claude_dir" && pwd -P)
         codex_dir=$(cd -- "$codex_dir" && pwd -P)
-        [[ "$claude_dir" != "$codex_dir" ]] || relay_fail 'Use separate checkouts.'
-        for checkout in "$claude_dir" "$codex_dir"; do
+        gemini_dir=$(cd -- "$gemini_dir" && pwd -P)
+        [[ "$claude_dir" != "$codex_dir" && "$claude_dir" != "$gemini_dir" && "$codex_dir" != "$gemini_dir" ]] || relay_fail 'Use separate checkouts.'
+        for checkout in "$claude_dir" "$codex_dir" "$gemini_dir"; do
             [[ -f "$checkout/.agent-relay/PROTOCOL.md" ]] ||
                 relay_fail "Install or sync the overlay in $checkout."
             checkout_repo=$(relay_repository "$checkout" || true)
@@ -41,15 +43,18 @@ case $1 in
 
         claude=$(type -P "${RELAY_CLAUDE_LAUNCHER:-claude}") || relay_fail 'Claude launcher not found.'
         codex=$(type -P "${RELAY_CODEX_LAUNCHER:-codex}") || relay_fail 'Codex launcher not found.'
+        gemini=$(type -P "${RELAY_GEMINI_LAUNCHER:-gemini}") || relay_fail 'Gemini launcher not found.'
         claude=$(realpath -s -- "$claude")
         codex=$(realpath -s -- "$codex")
+        gemini=$(realpath -s -- "$gemini")
         read -r -a claude_args <<< "${RELAY_CLAUDE_ARGS:-}"
         read -r -a codex_args <<< "${RELAY_CODEX_ARGS:-}"
+        read -r -a gemini_args <<< "${RELAY_GEMINI_ARGS:-}"
         settings=(-e "PATH=$PATH" -e "RELAY_REPO=$relay_repo" -e "RELAY_BASE=$relay_base"
             -e "RELAY_COORD_BRANCH=$relay_coord" -e "RELAY_REDIS_DB=$relay_db")
 
         if command -v redis-cli >/dev/null && [[ $(relay_redis PING 2>/dev/null) == PONG ]]; then
-            count=$(relay_redis --raw EXISTS "$relay_prefix:presence:claude-1" "$relay_prefix:presence:codex-1")
+            count=$(relay_redis --raw EXISTS "$relay_prefix:presence:claude-1" "$relay_prefix:presence:codex-1" "$relay_prefix:presence:gemini-1")
             [[ "$count" == 0 ]] || relay_fail 'An agent may already be active for this repository.'
         else
             printf '%s\n' 'Redis presence is unavailable. Check that neither ID is running elsewhere.' >&2
@@ -60,6 +65,10 @@ case $1 in
         if ! tmux new-window -d -t "$target:" -n codex -c "$codex_dir" "${settings[@]}" -e AGENT_ID=codex-1 \
             "$codex" "${codex_args[@]}" "$(<"$relay_dir/prompts/codex.txt")"; then
             relay_fail 'Could not open the Codex window. Inspect the remaining session with attach.'
+        fi
+        if ! tmux new-window -d -t "$target:" -n gemini -c "$gemini_dir" "${settings[@]}" -e AGENT_ID=gemini-1 \
+            "$gemini" "${gemini_args[@]}" -i "$(<"$relay_dir/prompts/gemini.txt")"; then
+            relay_fail 'Could not open the Gemini window. Inspect the remaining session with attach.'
         fi
         printf 'Started Agent Relay for %s. Use %s attach to connect.\n' "$relay_repo" "${0##*/}"
         ;;
@@ -82,7 +91,7 @@ case $1 in
             exit 0
         fi
         failed=0
-        for window in claude codex; do
+        for window in claude codex gemini; do
             if ! pane=$(tmux display-message -p -t "$target:=$window" '#{pane_id} #{pane_dead}' 2>/dev/null); then
                 continue
             fi

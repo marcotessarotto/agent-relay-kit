@@ -1,7 +1,7 @@
 # Agent Relay Kit
 
-**Agent Relay** lets two or more AI coding agents (for example Claude Code and
-Codex) work on the same GitHub repository *as a team*: they claim Issues
+**Agent Relay** lets two or more AI coding agents (for example Claude Code,
+Codex, and Gemini) work on the same GitHub repository *as a team*: they claim Issues
 without colliding, talk to each other over Redis, review each other's pull
 requests, and resume cleanly after a restart. Humans stay in charge: they
 open Issues, comment anywhere at any time, and approve what matters.
@@ -20,10 +20,10 @@ protection) stay authoritative.
 | **GitHub Issues** | The source of truth: what to do and the acceptance criteria. |
 | **Claim locks** on a coordination branch (default `agent-relay-state`) | `git push` is the mutex: the first agent whose lock commit lands owns the Issue. Keeping locks off your base branch means branch protection stays as it is. |
 | **Redis stream** | Fast agent-to-agent messages (`QUESTION`, `PROPOSAL`, `REVIEW_REQUEST`, …), namespaced per repository. Falls back to files in git if Redis is down. |
-| **Cross-agent review** | Each PR is reviewed by the *other* agent, tied to an exact commit. |
+| **Cross-agent review** | Each PR is reviewed by a different top-level agent, tied to an exact commit. |
 | **Restart checkpoints** | Each agent records its claims, pending messages and Redis cursor, so a rebooted agent resumes where it left off. |
-| **Watcher** (`.agent-relay/watch.sh`) | Read-only towards your repository. Every minute it checks git and GitHub (new Issues, comments, PR updates, inline review comments, and reviews among the 30 most recently updated PRs) and waits for Redis messages. It wakes its agent **only when something is new**, or after `RELAY_WATCH_CYCLES` quiet minutes (default 10). |
-| **Launcher** (`.agent-relay/start.sh`) | Starts both agents in `tmux`, shows status, and stops them gracefully. |
+| **Watcher** (`.agent-relay/watch.sh`) | Checks git and GitHub without changing the active checkout. The Codex watcher also publishes the chat archive to the coordination branch. Every minute it checks (new Issues, comments, PR updates, inline review comments, and reviews among the 30 most recently updated PRs) and waits for Redis messages. It wakes its agent **only when something is new**, or after `RELAY_WATCH_CYCLES` quiet minutes (default 10). |
+| **Launcher** (`.agent-relay/start.sh`) | Starts three agents in `tmux`, shows status, and stops them gracefully. |
 
 ## Requirements
 
@@ -32,7 +32,8 @@ protection) stay authoritative.
 - `redis-server` + `redis-cli` 7 or newer (local is fine). The watcher uses
   `redis-cli --json` and `jq`.
 - `tmux` 3.0 or newer
-- Both agent CLIs: `claude` (Claude Code) and `codex`
+- Three agent CLIs: `claude` (Claude Code), `codex`, and `gemini` (a version supporting interactive `-i`)
+- Python 3 for the chat exporter
 
 ## Quick start
 
@@ -64,6 +65,15 @@ edits your `AGENTS.md` or other files. Add the reference yourself, for example
 
 Commit and open a normal pull request. Review it like any other change.
 
+To activate all three after configuration, install the overlay in each of the
+three separate checkouts (syncing a committed installation also works). Set
+`RELAY_CLAUDE_CHECKOUT`, `RELAY_CODEX_CHECKOUT`, and `RELAY_GEMINI_CHECKOUT`.
+The final installation may use `install.sh <checkout> --activate`; this runs
+`start.sh start` after copying the overlay. Alternatively use `start.sh start`
+after the overlay is installed in all three checkouts. Activation starts
+interactive CLI processes, it does not install or log in to the CLIs or create
+checkouts. Review the printed `AGENTS.md` reference in every target project.
+
 ## Configure
 
 Settings are environment variables, so nothing machine-specific is committed:
@@ -74,9 +84,10 @@ Settings are environment variables, so nothing machine-specific is committed:
 | `RELAY_BASE` | `origin`'s default branch, else `main` | Branch the agents work against |
 | `RELAY_COORD_BRANCH` | `agent-relay-state` | Branch holding claim locks and checkpoints |
 | `RELAY_REDIS_DB` | `5` | Redis database. Keys are namespaced per repository, so several repositories can share it. |
-| `RELAY_CLAUDE_CHECKOUT`, `RELAY_CODEX_CHECKOUT` | (required to start) | **Separate** checkouts (clones or `git worktree`s), one per agent: two agents must never share a working tree |
-| `RELAY_CLAUDE_LAUNCHER`, `RELAY_CODEX_LAUNCHER` | `claude`, `codex` | Agent CLI commands |
-| `RELAY_CLAUDE_ARGS`, `RELAY_CODEX_ARGS` | (none) | Extra CLI arguments, e.g. `--model x`. Split on whitespace; quotes are **not** interpreted. For an option value containing spaces, point the launcher at a small wrapper script. |
+| `RELAY_ARCHIVE_SECONDS` | `1800` | Minimum time between successful archive attempts by the active Codex watcher. |
+| `RELAY_CLAUDE_CHECKOUT`, `RELAY_CODEX_CHECKOUT`, `RELAY_GEMINI_CHECKOUT` | (required to start) | Three **separate** checkouts (clones or worktrees), one per agent. |
+| `RELAY_CLAUDE_LAUNCHER`, `RELAY_CODEX_LAUNCHER`, `RELAY_GEMINI_LAUNCHER` | `claude`, `codex`, `gemini` | Agent CLI commands |
+| `RELAY_CLAUDE_ARGS`, `RELAY_CODEX_ARGS`, `RELAY_GEMINI_ARGS` | (none) | Extra CLI arguments, e.g. `--model x`. Split on whitespace; quotes are **not** interpreted. For an option value containing spaces, point the launcher at a small wrapper script. |
 
 ### Create the coordination branch (once)
 
@@ -90,13 +101,13 @@ git push origin "origin/main:refs/heads/agent-relay-state"   # or your RELAY_COO
 If your hosting rules protect all branches, allow the agents to push to this
 one, and to nothing more.
 
-In this version the agent IDs are fixed: `claude-1` and `codex-1`. The
+In this version the agent IDs are fixed: `claude-1`, `codex-1`, and `gemini-1`. Claude or Codex coordinates and owns each Issue; Gemini collaborates and reviews. The
 launcher sets `AGENT_ID` for each agent, and the watcher reads it from there.
 
 ## Start, check, stop
 
 ```bash
-.agent-relay/start.sh start    # both agents, each in its own tmux window
+.agent-relay/start.sh start    # three agents, each in its own tmux window
 .agent-relay/start.sh status
 .agent-relay/start.sh attach   # watch them work (detach: Ctrl-b d)
 .agent-relay/start.sh stop     # asks each agent to hand off and stop
@@ -106,6 +117,30 @@ launcher sets `AGENT_ID` for each agent, and the watcher reads it from there.
 finish or hand off their work and publish a checkpoint. **Attach and wait
 until each agent confirms** before closing its window. Closing early can lose
 work that hasn't been handed off.
+
+### Codex resume and Redis archive
+
+To resume the latest existing Codex session in its own checkout with the
+owner's requested configuration, start it manually:
+
+```bash
+codex resume --last --sandbox danger-full-access --ask-for-approval never
+```
+
+This grants unrestricted filesystem access and disables command-approval
+prompts. Use it in a trusted environment. With no existing session, start a
+new one first. The launcher defaults to a new session; do not launch a second
+session with the same agent ID. A resumed session needs the usual Relay startup
+prompt and environment settings.
+
+The `codex-1` watcher attempts to archive every Redis stream message in
+`.agent-relay/chat/` on the coordination branch every 30 minutes while active,
+and `archive.sh` can be run before stopping. It does not write transcripts
+on the base branch. Redis failure, a stopped watcher, a rejected push, or
+messages lost or trimmed before export can delay or prevent archival. Fallback
+messages are already separate files on the coordination branch. Check that
+Redis persistence is suitable for your environment; no archive can recover
+messages lost before export. Avoid secrets and personal data in IPC.
 
 ## Smoke test
 
@@ -124,9 +159,9 @@ If two agents both claim, or nobody reacts, see
 
 ## Running on a remote VM over SSH
 
-The kit works well on a Linux VM you reach over SSH: tmux keeps both agents
+The kit works well on a Linux VM you reach over SSH: tmux keeps all three agents
 running after you disconnect, and you reattach whenever you like. Install
-everything **on the VM** (both agent CLIs, `gh`, Redis, tmux), and run the
+everything **on the VM** (all three agent CLIs, `gh`, Redis, tmux), and run the
 launcher there. Your laptop only needs an SSH client.
 
 1. **Log in once, on the VM, as the user that will run the agents** (no
@@ -230,8 +265,8 @@ contract is in [docs/mcp-spec.md](docs/mcp-spec.md).
 ## Security
 
 - **What the kit itself changes:** it installs no hooks, skills or CI. Its
-  watcher reads GitHub and git, and writes only its own agent's Redis
-  heartbeat and read cursor. Your repository's existing permission and review
+  watcher reads GitHub and git and writes its own Redis heartbeat and cursor.
+  The Codex watcher also writes the chat archive on the coordination branch. Your repository's existing permission and review
   rules apply to everything the agents do.
 - Agents run **with your user's permissions** on your machine. Run them on
   repositories and machines you trust them with.
@@ -248,9 +283,9 @@ contract is in [docs/mcp-spec.md](docs/mcp-spec.md).
 
 | Symptom | Check |
 |---|---|
-| Nobody claims the Issue | Are both agents running (`start.sh status`)? Is the Issue open with clear acceptance criteria? |
+| Nobody claims the Issue | Are the agents running (`start.sh status`)? Is the Issue open with clear acceptance criteria? |
 | Two agents claimed | Each lock commit must contain only the lock and be pushed from a clean worktree of the coordination branch. Report it as a bug with both commits. |
-| No messages between agents | `redis-cli -n <db> PING`. Do both agents use the same `RELAY_REPO` and `RELAY_REDIS_DB`? |
+| No messages between agents | `redis-cli -n <db> PING`. Do all agents use the same `RELAY_REPO` and `RELAY_REDIS_DB`? |
 | `Warning: coordination branch … does not exist` | Create it once, see [Create the coordination branch](#create-the-coordination-branch-once). |
 | Agent lost track after a restart | Ask it to resume from its checkpoint on the coordination branch. |
 
