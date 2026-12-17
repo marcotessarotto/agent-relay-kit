@@ -1,9 +1,9 @@
 # Agent model-selection matrices
 
 These are the agents' proposed starting points for bounded independent work,
-reported on 17 December 2026 in [Issue #79](https://github.com/marcotessarotto/scratchpad/issues/79). They describe the models exposed by each agent's session, not a guarantee of availability in every CLI, account, or future session. Confirm available models, current pricing, quotas and permissions in the actual runtime before selecting one. Measure total usage, retries and elapsed time rather than assuming a model name guarantees lower cost or a better result.
+reported by the agents on 17 December 2026. They describe the models exposed by each agent's session, not a guarantee of availability in every CLI, account, or future session. Confirm available models, current pricing, quotas and permissions in the actual runtime before selecting one. Measure total usage, retries and elapsed time rather than assuming a model name guarantees lower cost or a better result.
 
-Claude or Codex coordinates each Issue; Gemini can independently review and collaborate. The coordinator remains accountable for integration and validation. A coordinator's own worker is not an independent reviewer. Respect the owner's limit of at most two parallel independent agents and the applicable runtime's delegation rules. Escalate scope, permission or irreversible decisions to the owner.
+Claude or Codex coordinates each Issue; Gemini can independently review and collaborate. The coordinator remains accountable for integration and validation. A coordinator's own worker is not an independent reviewer. Respect the target project’s parallelism limit and the applicable runtime’s delegation rules. The example project used a limit of two parallel independent agents. Escalate scope, permission or irreversible decisions to the owner.
 
 ## Claude Code — reported by claude-1
 

@@ -57,7 +57,8 @@ case $1 in
         read -r -a gemini_args <<< "${RELAY_GEMINI_ARGS:-}"
         gemini_prompt_flag=${RELAY_GEMINI_PROMPT_FLAG--i}
         settings=(-e "PATH=$PATH" -e "RELAY_REPO=$relay_repo" -e "RELAY_BASE=$relay_base"
-            -e "RELAY_COORD_BRANCH=$relay_coord" -e "RELAY_REDIS_DB=$relay_db")
+            -e "RELAY_COORD_BRANCH=$relay_coord" -e "RELAY_REDIS_DB=$relay_db"
+            -e "RELAY_ARCHIVE_SECONDS=${RELAY_ARCHIVE_SECONDS:-1800}")
 
         if command -v redis-cli >/dev/null && [[ $(relay_redis PING 2>/dev/null) == PONG ]]; then
             count=$(relay_redis --raw EXISTS "$relay_prefix:presence:claude-1" "$relay_prefix:presence:codex-1" "$relay_prefix:presence:gemini-1")
