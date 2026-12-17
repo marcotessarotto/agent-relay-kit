@@ -36,8 +36,14 @@ def read_messages(block_ms):
     if not cursor:
         cursor = "0-0"
 
-    read_options = ["BLOCK", str(block_ms)] if block_ms else []
     while True:
+        if block_ms:
+            remaining_ms = int((deadline - time.monotonic()) * 1000)
+            if remaining_ms <= 0:
+                return recovered
+            read_options = ["BLOCK", str(max(1, remaining_ms))]
+        else:
+            read_options = []
         response = redis(
             "XREAD", "COUNT", "100", *read_options, "STREAMS", stream, cursor,
             json_output=True, timeout=block_ms / 1000 + 5,
@@ -50,12 +56,10 @@ def read_messages(block_ms):
             to = message.get("to")
             if sender != agent and to in {agent, "all"}:
                 # Keep the cursor behind this event until the coordinator handles it.
-                print(json.dumps({"id": entry_id, **message, "id": entry_id}), flush=True)
+                print(json.dumps({**message, "id": entry_id}), flush=True)
                 return True
             redis("SET", cursor_key, entry_id)
             cursor = entry_id
-        if block_ms:
-            return recovered
 
 block_ms = int(sys.argv[1])
 deadline = time.monotonic() + block_ms / 1000

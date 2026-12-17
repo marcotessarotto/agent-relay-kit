@@ -28,7 +28,7 @@ while :; do
     [[ "$failed" =~ ^[0-9]+$ ]] || failed=0
     retry=300; if (( retry > interval )); then retry=$interval; fi
     if (( now - last >= interval && now - failed >= retry )); then
-        if timeout --kill-after=5s 30s bash "$relay_dir/archive.sh" >&2; then
+        if timeout --kill-after=5s 30s bash "$relay_dir/archive.sh" 9>&- >&2; then
             date -u +%s > "$archive_state.tmp"; mv -T -- "$archive_state.tmp" "$archive_state"
             rm -f -- "$failure"
         else
@@ -38,7 +38,7 @@ while :; do
     fi
     event=0
     status=0
-    python3 "$watchers_dir/codex-check.py" || status=$?
+    python3 "$watchers_dir/codex-check.py" 9>&- || status=$?
     (( status == 0 )) || event=1
     if (( status != 0 && status != 10 )); then exit "$status"; fi
     remaining=$((cycle_deadline - SECONDS))
@@ -46,10 +46,10 @@ while :; do
     if (( remaining < 0 )); then remaining=0; fi
     if [[ ${1:-} == --once ]] || (( event )); then remaining=0; fi
     if [[ ${RELAY_WATCH_REDIS:-1} == 0 ]]; then
-        if (( remaining > 0 )); then sleep "$remaining"; fi
+        if (( remaining > 0 )); then sleep "$remaining" 9>&-; fi
     elif [[ ${RELAY_WATCH_REDIS:-1} == 1 ]]; then
         status=0
-        python3 "$watchers_dir/codex-ipc.py" "$((remaining * 1000))" || status=$?
+        python3 "$watchers_dir/codex-ipc.py" "$((remaining * 1000))" 9>&- || status=$?
         (( status == 0 )) || event=1
         if (( status != 0 && status != 10 )); then exit "$status"; fi
     else

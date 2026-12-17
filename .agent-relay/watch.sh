@@ -147,7 +147,7 @@ for ((cycle = 0; cycle < limit; cycle++)); do
         retry_delay=300
         if (( retry_delay > archive_interval )); then retry_delay=$archive_interval; fi
         if (( now - last_archive >= archive_interval && now - last_failure >= retry_delay )); then
-            if timeout --kill-after=5s 30s bash "$relay_dir/archive.sh" >&2; then
+            if timeout --kill-after=5s 30s bash "$relay_dir/archive.sh" 9>&- >&2; then
                 date -u +%s > "$archive_state.tmp"
                 mv -T -- "$archive_state.tmp" "$archive_state"
                 rm -f -- "$archive_failure"
@@ -160,19 +160,19 @@ for ((cycle = 0; cycle < limit; cycle++)); do
     fi
     redis_up=0
     if command -v redis-cli >/dev/null &&
-        [[ $(relay_redis PING 2>/dev/null) == PONG ]] &&
-        relay_redis -e SET "$relay_prefix:presence:$agent" "$(date -u +%FT%TZ)" EX 120 >/dev/null; then
+        [[ $(relay_redis PING 9>&- 2>/dev/null) == PONG ]] &&
+        relay_redis -e SET "$relay_prefix:presence:$agent" "$(date -u +%FT%TZ)" EX 120 9>&- >/dev/null; then
         redis_up=1
     fi
 
-    if updates=$(repository_updates); then
+    if updates=$(repository_updates 9>&-); then
         # Warn once per run: without the coordination branch, agents cannot claim safely.
         # A missing local tracking ref alone proves nothing (e.g. single-branch clones), so
         # ask the remote; on a failed query, say nothing and retry next cycle.
         if (( ! coord_warned )) &&
             ! git -C "$relay_root" rev-parse --verify --quiet "origin/$relay_coord" >/dev/null; then
             coord_remote=0
-            timeout 10s git -C "$relay_root" ls-remote --exit-code origin "refs/heads/$relay_coord" \
+            timeout 10s git -C "$relay_root" ls-remote --exit-code origin "refs/heads/$relay_coord" 9>&- \
                 >/dev/null 2>&1 || coord_remote=$?
             if (( coord_remote == 2 )); then
                 coord_warned=1
@@ -195,7 +195,7 @@ for ((cycle = 0; cycle < limit; cycle++)); do
             fi
             # Do not let a stream of GitHub events starve addressed Redis entries.
             if (( redis_up )) && [[ "$watch_redis" == 1 ]]; then
-                if messages=$(wait_for_redis 1); then
+                if messages=$(wait_for_redis 1 9>&-); then
                     if [[ -n "$messages" ]]; then
                         printf 'Redis IPC — handle these entries before saving last_seen\n%s\n' "$messages"
                     fi
@@ -211,7 +211,7 @@ for ((cycle = 0; cycle < limit; cycle++)); do
     fi
 
     if [[ "$watch_redis" == 0 ]]; then
-        if (( SECONDS < deadline )); then sleep "$((deadline - SECONDS))"; fi
+        if (( SECONDS < deadline )); then sleep "$((deadline - SECONDS))" 9>&-; fi
         continue
     fi
     if (( redis_up )) && [[ -f "$redis_outage" ]]; then
@@ -219,7 +219,7 @@ for ((cycle = 0; cycle < limit; cycle++)); do
         printf 'Redis IPC recovered. Read pending fallback messages on origin/%s before resuming Redis.\n' "$relay_coord"
         exit 0
     fi
-    if (( redis_up )) && messages=$(wait_for_redis); then
+    if (( redis_up )) && messages=$(wait_for_redis 9>&-); then
         if [[ -n "$messages" ]]; then
             printf 'Redis IPC — handle these entries before saving last_seen\n%s\n' "$messages"
             exit 0
@@ -227,9 +227,9 @@ for ((cycle = 0; cycle < limit; cycle++)); do
     else
         : > "$redis_outage"
         printf 'Redis IPC unavailable. Check fallback messages on origin/%s.\n' "$relay_coord"
-        git -C "$relay_root" ls-tree -r --name-only "origin/$relay_coord" -- .agent-relay/messages/ 2>/dev/null ||
+        git -C "$relay_root" ls-tree -r --name-only "origin/$relay_coord" -- .agent-relay/messages/ 9>&- 2>/dev/null ||
             true
-        if (( SECONDS < deadline )); then sleep "$((deadline - SECONDS))"; fi
+        if (( SECONDS < deadline )); then sleep "$((deadline - SECONDS))" 9>&-; fi
         exit 0
     fi
 done

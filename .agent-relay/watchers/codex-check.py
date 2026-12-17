@@ -15,6 +15,7 @@ base = os.environ["RELAY_BASE"]
 coord = os.environ["RELAY_COORD_BRANCH"]
 stamp = datetime.datetime.now(datetime.timezone.utc)
 stamp_iso = stamp.isoformat(timespec="seconds").replace("+00:00", "Z")
+retention_cutoff = (stamp - datetime.timedelta(days=1)).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 pending = {}  # State to save once the events have been printed.
 damaged = []
@@ -88,6 +89,9 @@ def check_feed(name, endpoint):
                 body = item.get("body") or ""
                 summary["preview"] = " ".join(body.split())[:220]
             changes.append(summary)
+    seen = {key: value for key, value in seen.items()
+            if isinstance((value[0] if isinstance(value, list) and value else value), str)
+            and (value[0] if isinstance(value, list) and value else value) >= retention_cutoff}
     pending[name] = {"checked": stamp_iso, "seen": seen}
     return changes
 
@@ -97,6 +101,8 @@ def check_reviews():
     since = look_back(state)
     seen = state.get("seen", {})
     completed = state.get("completed", {})
+    retry_after = state.get("retry_after", {})
+    review_errors = state.get("review_errors", {})
     changes = []
     updated_prs = [
         (item["number"], item["updated_at"])
@@ -111,6 +117,7 @@ def check_reviews():
         raise ValueError("RELAY_REVIEW_BUDGET must be greater than 0 and at most 10 seconds")
     deadline = time.monotonic() + budget
     incomplete = False
+    pending_now = False
     resume_at = state.get("next_pr")
     if updated_prs and resume_at is not None:
         start = next((i for i, (number, _) in enumerate(updated_prs)
@@ -120,18 +127,30 @@ def check_reviews():
     for index, (number, updated_at) in enumerate(updated_prs):
         if completed.get(str(number)) == updated_at:
             continue
+        if retry_after.get(str(number), 0) > time.time():
+            incomplete = True
+            continue
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             incomplete = True
+            pending_now = True
             next_pr = number
             break
         try:
             pages = github(f"pulls/{number}/reviews?per_page=100", timeout=remaining)
         except (OSError, subprocess.SubprocessError, ValueError) as error:
-            changes.append({"review_check_error": str(error), "pull_request": number})
+            error_type = type(error).__name__
+            if review_errors.get(str(number)) != error_type:
+                changes.append({"review_check_error": str(error), "pull_request": number})
+            review_errors[str(number)] = error_type
+            retry_after[str(number)] = time.time() + 60
             incomplete = True
             next_pr = updated_prs[(index + 1) % len(updated_prs)][0]
-            break
+            continue
+        if str(number) in review_errors:
+            changes.append({"review_check_recovered": number})
+        review_errors.pop(str(number), None)
+        retry_after.pop(str(number), None)
         for page in pages:
             for item in page:
                 body = item.get("body") or ""
@@ -140,18 +159,27 @@ def check_reviews():
                     continue
                 identifier = str(item["id"])
                 version = [item["state"], hashlib.sha256(body.encode()).hexdigest()]
-                is_new = identifier not in seen and (item.get("submitted_at") or "") >= since
-                is_changed = identifier in seen and seen[identifier] != version
-                seen[identifier] = version
+                previous = seen.get(identifier)
+                previous_version = previous.get("version") if isinstance(previous, dict) else previous
+                is_new = previous is None and (item.get("submitted_at") or "") >= since
+                is_changed = previous is not None and previous_version != version
+                seen[identifier] = {"version": version, "at": stamp_iso}
                 if is_new or is_changed:
                     summary = {key: item[key] for key in ("id", "state", "html_url", "submitted_at", "author_association")}
                     changes.append({**summary, "preview": " ".join(body.split())[:220]})
         completed[str(number)] = updated_at
-    if incomplete:
+    if pending_now:
         changes.append({"review_checks_pending": True})
+    # Older list-form entries predate timestamped pruning: retain them for one
+    # day on first migration. Repeated reports are safer than dropping events.
+    seen = {key: (value if isinstance(value, dict) else {"version": value, "at": stamp_iso})
+            for key, value in seen.items()}
+    seen = {key: value for key, value in seen.items() if value.get("at", "") >= retention_cutoff}
     pending["reviews"] = {"checked": state.get("checked", stamp_iso) if incomplete else stamp_iso,
                           "seen": seen, "completed": completed if incomplete else {},
-                          "next_pr": next_pr}
+                          "next_pr": next_pr,
+                          "retry_after": retry_after if incomplete else {},
+                          "review_errors": review_errors if incomplete else {}}
     return changes
 
 def check_prs():
@@ -173,6 +201,8 @@ if os.environ.get("RELAY_OFFLINE") == "1":
     jobs = {"git": jobs["git"]}
 
 snapshot = load("snapshot")
+previous_errors = snapshot.get("errors", {})
+current_errors = {}
 output = {}
 with concurrent.futures.ThreadPoolExecutor() as pool:
     futures = {name: pool.submit(job[0], *job[1:]) for name, job in jobs.items()}
@@ -180,14 +210,19 @@ with concurrent.futures.ThreadPoolExecutor() as pool:
         try:
             result = future.result()
         except Exception as error:
-            output[name + "_error"] = str(error)
+            current_errors[name] = str(error)
+            if previous_errors.get(name) != current_errors[name]:
+                output[name + "_error"] = current_errors[name]
             continue
+        if name in previous_errors:
+            output[name + "_recovered"] = True
         if name in {"git", "open_prs"}:
             if snapshot.get(name) != result:
                 output[name] = result
                 snapshot[name] = result
         elif result:
             output[name] = result
+snapshot["errors"] = current_errors
 pending["snapshot"] = snapshot
 if damaged:
     output["damaged_state_reset"] = damaged

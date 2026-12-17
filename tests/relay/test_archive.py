@@ -194,6 +194,9 @@ else:
         checkpoint = json.loads(state.read_text())
         self.assertTrue(checkpoint['completed'])
         for _ in range(4):
+            data = json.loads(state.read_text())
+            data['retry_after'] = {key: 0 for key in data.get('retry_after', {})}
+            state.write_text(json.dumps(data))
             run('bash', '.agent-relay/watchers/codex.sh', '--once', cwd=self.repo, env=env)
             if not json.loads(state.read_text()).get('completed'):
                 break
@@ -206,6 +209,23 @@ else:
         self.assertIn('2', completed)
         self.assertIn('3', completed)
         self.assertNotIn('1', completed)
+
+    def test_codex_ipc_waits_after_unrelated_message(self):
+        state = self.root / 'ipc-state'
+        state.mkdir()
+        prefix = 'agent-relay:v1:test/project'
+        env = self.env | {'RELAY_STREAM': prefix + ':messages', 'RELAY_PREFIX': prefix,
+                          'RELAY_REDIS_DB': '5', 'RELAY_WATCH_STATE_DIR': str(state)}
+        started = time.monotonic()
+        proc = subprocess.Popen(['python3', '.agent-relay/watchers/codex-ipc.py', '1200'], cwd=self.repo, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        time.sleep(.2)
+        skipped = run('redis-cli', '-n', '5', '--raw', 'XADD', prefix + ':messages', '*', 'from', 'claude-1', 'to', 'gemini-1', 'type', 'STATUS', 'body', 'unrelated', env=env).stdout.strip()
+        out, err = proc.communicate(timeout=4)
+        self.assertEqual(proc.returncode, 0, err)
+        self.assertGreaterEqual(time.monotonic() - started, 1.0)
+        self.assertEqual(out, '')
+        cursor = run('redis-cli', '-n', '5', '--raw', 'GET', prefix + ':cursor:codex-1', env=env).stdout.strip()
+        self.assertEqual(cursor, skipped)
 
 
 if __name__ == '__main__':
