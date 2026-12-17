@@ -68,9 +68,11 @@ Commit and open a normal pull request. Review it like any other change.
 To activate all three after configuration, install the overlay in each of the
 three separate checkouts (syncing a committed installation also works). Set
 `RELAY_CLAUDE_CHECKOUT`, `RELAY_CODEX_CHECKOUT`, and `RELAY_GEMINI_CHECKOUT`.
-The final installation may use `install.sh <checkout> --activate`; this runs
-`start.sh start` after copying the overlay. Alternatively use `start.sh start`
-after the overlay is installed in all three checkouts. Activation starts
+Run `install.sh <one-of-those-checkouts> --activate` to check prerequisites,
+copy the overlay into all three checkouts, and run `start.sh start`. Identical
+overlays are reused; a different existing overlay is never overwritten. Alternatively use `start.sh start`
+after the overlay is installed in all three checkouts. If activation fails,
+the installed overlays remain for inspection and retry. Activation starts
 interactive CLI processes, it does not install or log in to the CLIs or create
 checkouts. Review the printed `AGENTS.md` reference in every target project.
 
@@ -88,6 +90,7 @@ Settings are environment variables, so nothing machine-specific is committed:
 | `RELAY_CLAUDE_CHECKOUT`, `RELAY_CODEX_CHECKOUT`, `RELAY_GEMINI_CHECKOUT` | (required to start) | Three **separate** checkouts (clones or worktrees), one per agent. |
 | `RELAY_CLAUDE_LAUNCHER`, `RELAY_CODEX_LAUNCHER`, `RELAY_GEMINI_LAUNCHER` | `claude`, `codex`, `gemini` | Agent CLI commands |
 | `RELAY_CLAUDE_ARGS`, `RELAY_CODEX_ARGS`, `RELAY_GEMINI_ARGS` | (none) | Extra CLI arguments, e.g. `--model x`. Split on whitespace; quotes are **not** interpreted. For an option value containing spaces, point the launcher at a small wrapper script. |
+| `RELAY_GEMINI_PROMPT_FLAG` | `-i` | Interactive prompt flag; set for your Gemini-compatible launcher, or use a wrapper. An empty value sends the prompt as a positional argument. |
 
 ### Create the coordination branch (once)
 

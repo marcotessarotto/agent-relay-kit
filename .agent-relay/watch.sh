@@ -10,6 +10,7 @@ command -v jq >/dev/null || relay_fail 'Install jq to read observations.'
 
 state=$(git -C "$relay_root" rev-parse --path-format=absolute --git-path "agent-relay-$agent.watch")
 archive_state=$(git -C "$relay_root" rev-parse --path-format=absolute --git-path "agent-relay-$agent.archive")
+archive_failure="${archive_state}.failure"
 archive_interval=${RELAY_ARCHIVE_SECONDS:-1800}
 [[ "$archive_interval" =~ ^[1-9][0-9]*$ ]] || relay_fail 'RELAY_ARCHIVE_SECONDS must be a positive integer.'
 cursor_key="$relay_prefix:cursor:$agent"
@@ -122,12 +123,21 @@ for ((cycle = 0; cycle < limit; cycle++)); do
         last_archive=0
         if [[ -s "$archive_state" ]]; then read -r last_archive < "$archive_state" || true; fi
         [[ "$last_archive" =~ ^[0-9]+$ ]] || last_archive=0
-        if (( $(date -u +%s) - last_archive >= archive_interval )); then
-            if timeout 30s bash "$relay_dir/archive.sh"; then
+        now=$(date -u +%s)
+        last_failure=0
+        if [[ -s "$archive_failure" ]]; then read -r last_failure < "$archive_failure" || true; fi
+        [[ "$last_failure" =~ ^[0-9]+$ ]] || last_failure=0
+        retry_delay=300
+        if (( retry_delay > archive_interval )); then retry_delay=$archive_interval; fi
+        if (( now - last_archive >= archive_interval && now - last_failure >= retry_delay )); then
+            if timeout --kill-after=5s 30s bash "$relay_dir/archive.sh" >&2; then
                 date -u +%s > "$archive_state.tmp"
                 mv -T -- "$archive_state.tmp" "$archive_state"
+                rm -f -- "$archive_failure"
             else
-                printf 'Chat archive failed; retrying on the next watch cycle.\n' >&2
+                date -u +%s > "$archive_failure.tmp"
+                mv -T -- "$archive_failure.tmp" "$archive_failure"
+                printf 'Chat archive failed; retrying after %s seconds.\n' "$retry_delay" >&2
             fi
         fi
     fi

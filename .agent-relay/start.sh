@@ -25,6 +25,11 @@ case $1 in
         if has_session; then
             relay_fail 'A Relay session already exists for this repository. Use status or attach.'
         fi
+        for tool in git gh tmux jq redis-cli python3; do
+            command -v "$tool" >/dev/null || relay_fail "Missing prerequisite: $tool"
+        done
+        redis_help=$(redis-cli --help)
+        [[ "$redis_help" == *--json* ]] || relay_fail 'redis-cli must support --json (Redis 7 or newer).'
         claude_dir=${RELAY_CLAUDE_CHECKOUT:?'Set RELAY_CLAUDE_CHECKOUT.'}
         codex_dir=${RELAY_CODEX_CHECKOUT:?'Set RELAY_CODEX_CHECKOUT.'}
         gemini_dir=${RELAY_GEMINI_CHECKOUT:?'Set RELAY_GEMINI_CHECKOUT.'}
@@ -50,6 +55,7 @@ case $1 in
         read -r -a claude_args <<< "${RELAY_CLAUDE_ARGS:-}"
         read -r -a codex_args <<< "${RELAY_CODEX_ARGS:-}"
         read -r -a gemini_args <<< "${RELAY_GEMINI_ARGS:-}"
+        gemini_prompt_flag=${RELAY_GEMINI_PROMPT_FLAG--i}
         settings=(-e "PATH=$PATH" -e "RELAY_REPO=$relay_repo" -e "RELAY_BASE=$relay_base"
             -e "RELAY_COORD_BRANCH=$relay_coord" -e "RELAY_REDIS_DB=$relay_db")
 
@@ -57,7 +63,7 @@ case $1 in
             count=$(relay_redis --raw EXISTS "$relay_prefix:presence:claude-1" "$relay_prefix:presence:codex-1" "$relay_prefix:presence:gemini-1")
             [[ "$count" == 0 ]] || relay_fail 'An agent may already be active for this repository.'
         else
-            printf '%s\n' 'Redis presence is unavailable. Check that neither ID is running elsewhere.' >&2
+            printf '%s\n' 'Redis presence is unavailable. Check that no ID is running elsewhere.' >&2
         fi
 
         tmux new-session -d -s "$session" -n claude -c "$claude_dir" "${settings[@]}" -e AGENT_ID=claude-1 \
@@ -67,7 +73,7 @@ case $1 in
             relay_fail 'Could not open the Codex window. Inspect the remaining session with attach.'
         fi
         if ! tmux new-window -d -t "$target:" -n gemini -c "$gemini_dir" "${settings[@]}" -e AGENT_ID=gemini-1 \
-            "$gemini" "${gemini_args[@]}" -i "$(<"$relay_dir/prompts/gemini.txt")"; then
+            "$gemini" "${gemini_args[@]}" ${gemini_prompt_flag:+"$gemini_prompt_flag"} "$(<"$relay_dir/prompts/gemini.txt")"; then
             relay_fail 'Could not open the Gemini window. Inspect the remaining session with attach.'
         fi
         printf 'Started Agent Relay for %s. Use %s attach to connect.\n' "$relay_repo" "${0##*/}"

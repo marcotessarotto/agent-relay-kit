@@ -5,6 +5,7 @@ relay_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 source "$relay_dir/lib.sh"
 command -v python3 >/dev/null || relay_fail 'Python 3 is required for the chat archive.'
 [[ ${AGENT_ID:-} == codex-1 ]] || relay_fail 'Only the designated codex-1 publisher may archive.'
+git -C "$relay_root" worktree prune
 parent=$(mktemp -d "${TMPDIR:-/tmp}/relay-archive.XXXXXX")
 cleanup() {
     if [[ -d "$parent/work" ]]; then git -C "$relay_root" worktree remove --force "$parent/work" >/dev/null 2>&1 || true; fi

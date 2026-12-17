@@ -102,3 +102,6 @@ No transcript is produced for fallback messages, which already live as files
 on the coordination branch. Failed pushes or outages delay export; entries
 lost or trimmed before export cannot be recovered. Previously published
 transcripts remain in Git. Do not send secrets or personal data in IPC.
+The final Redis marker in the newest dated archive is the export cursor: do
+not remove or append after it. If it is damaged, the exporter stops rather
+than guessing; restore the correct archive from Git before retrying.

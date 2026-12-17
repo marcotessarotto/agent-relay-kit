@@ -85,8 +85,6 @@ class ArchiveTest(unittest.TestCase):
             'RELAY_' + name.upper() + '_CHECKOUT': str(path)
             for name, path in checkouts.items()
         }
-        for name in ('claude', 'codex'):
-            run('bash', str(KIT / 'install.sh'), str(checkouts[name]), env=env)
         run('bash', str(KIT / 'install.sh'), str(checkouts['gemini']), '--activate', env=env)
         calls = log.read_text()
         self.assertIn('AGENT_ID=claude-1', calls)
