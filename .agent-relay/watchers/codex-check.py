@@ -13,7 +13,6 @@ repo = pathlib.Path.cwd()
 api = "repos/" + os.environ["RELAY_REPO"]
 base = os.environ["RELAY_BASE"]
 coord = os.environ["RELAY_COORD_BRANCH"]
-agent = os.environ["AGENT_ID"]
 stamp = datetime.datetime.now(datetime.timezone.utc)
 stamp_iso = stamp.isoformat(timespec="seconds").replace("+00:00", "Z")
 retention_cutoff = (stamp - datetime.timedelta(days=1)).isoformat(timespec="seconds").replace("+00:00", "Z")
@@ -51,10 +50,6 @@ def run(*args, timeout=15):
 def github(endpoint, timeout=15):
     return json.loads(run("gh", "api", "--paginate", "--slurp", f"{api}/{endpoint}", timeout=timeout))
 
-def own_tagged(body):
-    return any(body.startswith(tag) for tag in
-               (f"[{agent}]", f"[Review by {agent}]", f"[CLAIMED by {agent}]"))
-
 def meaningful_git(previous, current):
     if not previous or any(previous.get(k) != current.get(k) for k in ("base", "locks", "fallback")):
         return True
@@ -62,10 +57,11 @@ def meaningful_git(previous, current):
     if not before or before == after:
         return before != after
     try:
-        paths = run("git", "diff", "--name-only", before, after).splitlines()
+        run("git", "merge-base", "--is-ancestor", before, after)
+        paths = run("git", "log", "-m", "--format=", "--name-only", before + ".." + after).splitlines()
     except (OSError, subprocess.SubprocessError):
         return True
-    return any(not path.startswith((".agent-relay/chat/", ".agent-relay/agents/")) for path in paths)
+    return any(path and not path.startswith((".agent-relay/chat/", ".agent-relay/agents/")) for path in paths)
 
 def check_git():
     run("git", "fetch", "--quiet", "origin")
@@ -104,8 +100,6 @@ def check_feed(name, endpoint):
                     continue
                 seen[identifier] = updated
                 body = item.get("body") or ""
-                if own_tagged(body):
-                    continue
                 summary["preview"] = " ".join(body.split())[:220]
             changes.append(summary)
     seen = {key: value for key, value in seen.items()
@@ -183,8 +177,6 @@ def check_reviews():
                 is_new = previous is None and (item.get("submitted_at") or "") >= since
                 is_changed = previous is not None and previous_version != version
                 seen[identifier] = {"version": version, "at": stamp_iso}
-                if own_tagged(body):
-                    continue
                 if is_new or is_changed:
                     summary = {key: item[key] for key in ("id", "state", "html_url", "submitted_at", "author_association")}
                     changes.append({**summary, "preview": " ".join(body.split())[:220]})

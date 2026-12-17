@@ -161,6 +161,9 @@ PR reviews. All use repository-namespaced Redis keys and separate state and
 cursors. Redis recovery reports that fallback messages need checking. Each
 uses a local `flock` to reject a duplicate watcher in the same checkout;
 that lock cannot detect another checkout or host, so keep one reader per ID.
+Archive-only and agent-checkpoint-only coordination commits are quiet, but
+intervening lock or message changes still generate an event. Tagged comments
+are also reported: tags alone cannot prove who wrote or edited a comment.
 For Antigravity, run the background watcher with GitHub and Redis network
 access; a network-isolated task cannot perform the required checks.
 

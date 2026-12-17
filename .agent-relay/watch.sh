@@ -36,11 +36,11 @@ github_updates() {
         return 1
     timeout 10s gh api --paginate --slurp \
         "repos/$relay_repo/issues/comments?since=$since&per_page=100" |
-        jq -c --arg agent "$agent" '.[][] | select((.body // "") as $body | ["[" + $agent + "]", "[Review by " + $agent + "]", "[CLAIMED by " + $agent + "]"] | any(. as $tag | $body | startswith($tag)) | not) | {kind: "comment", url: .html_url, date: .updated_at}' ||
+        jq -c '.[][] | {kind: "comment", url: .html_url, date: .updated_at}' ||
         return 1
     timeout 10s gh api --paginate --slurp \
         "repos/$relay_repo/pulls/comments?since=$since&per_page=100" |
-        jq -c --arg agent "$agent" '.[][] | select((.body // "") as $body | ["[" + $agent + "]", "[Review by " + $agent + "]", "[CLAIMED by " + $agent + "]"] | any(. as $tag | $body | startswith($tag)) | not) | {kind: "inline review comment", url: .html_url, date: .updated_at}' ||
+        jq -c '.[][] | {kind: "inline review comment", url: .html_url, date: .updated_at}' ||
         return 1
     pulls=$(timeout 10s gh api graphql -f owner="${relay_repo%/*}" -f name="${relay_repo#*/}" -f query='
       query($owner: String!, $name: String!) {
@@ -53,14 +53,13 @@ github_updates() {
           }
         }
       }') || return 1
-    jq -ce --arg since "$since" --arg agent "$agent" '
+    jq -ce --arg since "$since" '
       .data.repository.pullRequests.nodes
       | [
           (.[] | select(.updatedAt > $since) |
             {kind: "pull request", number, title, state, url, head: .headRefOid}),
           (.[] | .number as $pr | .reviews.nodes[] |
             select(.submittedAt != null and .submittedAt > $since) |
-            select((.body // "") as $body | ["[" + $agent + "]", "[Review by " + $agent + "]", "[CLAIMED by " + $agent + "]"] | any(. as $tag | $body | startswith($tag)) | not) |
             {kind: "review", number: $pr, state, url, date: .submittedAt})
         ]
     ' <<< "$pulls" | jq -c '.[]'
@@ -88,7 +87,8 @@ repository_updates() {
     if [[ -n "$previous_coord" && "$coord" != "$previous_coord" ]]; then
         significant=0
         if [[ "$previous_coord" == '-' || "$coord" == '-' ]] ||
-            ! paths=$(timeout 10s git -C "$relay_root" diff --name-only "$previous_coord" "$coord"); then
+            ! timeout 10s git -C "$relay_root" merge-base --is-ancestor "$previous_coord" "$coord" ||
+            ! paths=$(timeout 10s git -C "$relay_root" log -m --format= --name-only "$previous_coord..$coord"); then
             significant=1
         else
             while IFS= read -r path; do

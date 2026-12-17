@@ -274,29 +274,43 @@ else:
         claude = run('bash', '.agent-relay/watchers/claude.sh', cwd=self.repo, env=claude_env)
         self.assertIn('.agent-relay/locks/issue-99.json', codex.stdout)
         self.assertIn('Coordination branch changed', claude.stdout)
+        transient = other / '.agent-relay' / 'locks' / 'issue-100.json'
+        transient.write_text('{}\n')
+        run('git', 'add', '.agent-relay/locks/issue-100.json', cwd=other)
+        run('git', 'commit', '-m', 'transient claim', cwd=other)
+        transient.unlink()
+        run('git', 'add', '.agent-relay/locks/issue-100.json', cwd=other)
+        run('git', 'commit', '-m', 'release claim', cwd=other)
+        run('git', 'push', 'origin', 'HEAD:agent-relay-state', cwd=other)
+        codex = run('bash', '.agent-relay/watchers/codex.sh', '--once', cwd=self.repo, env=codex_env)
+        claude = run('bash', '.agent-relay/watchers/claude.sh', cwd=self.repo, env=claude_env)
+        self.assertIn('"git"', codex.stdout)
+        self.assertIn('Coordination branch changed', claude.stdout)
 
-    def test_self_tagged_comments_are_filtered_but_human_comments_remain(self):
+    def test_tagged_and_untagged_comments_remain_visible(self):
         gh = self.bin / 'gh'
         gh.write_text('''#!/usr/bin/env python3
-import json, sys
-from datetime import datetime, timezone
-now = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+import json, os, sys
+from datetime import datetime, timedelta, timezone
+now = (datetime.now(timezone.utc) + timedelta(seconds=int(os.environ.get('TEST_EDIT', '0')))).isoformat(timespec='seconds').replace('+00:00', 'Z')
 args = ' '.join(sys.argv)
 if 'graphql' in args:
     print(json.dumps({'data': {'repository': {'pullRequests': {'nodes': []}}}}))
 elif '/issues/comments?' in args:
-    print(json.dumps([[{'id': i, 'updated_at': now, 'body': body, 'html_url': url} for i, body, url in [(1, '[claude-1] own', 'claude-url'), (2, '[codex-1] own', 'codex-url'), (3, 'human', 'human-url')]]]))
+    print(json.dumps([[{'id': i, 'updated_at': now, 'body': body, 'html_url': url} for i, body, url in [(1, '[claude-1] own', 'claude-url'), (2, '[codex-1] human edit' if os.environ.get('TEST_EDIT') else '[codex-1] own', 'codex-url'), (3, 'human', 'human-url')]]]))
 else:
     print('[[]]')
 ''')
         gh.chmod(0o755)
         codex = run('bash', '.agent-relay/watchers/codex.sh', '--once', cwd=self.repo, env=self.env)
-        self.assertNotIn('codex-url', codex.stdout)
+        self.assertIn('codex-url', codex.stdout)
         self.assertIn('claude-url', codex.stdout)
         self.assertIn('human-url', codex.stdout)
+        edited = run('bash', '.agent-relay/watchers/codex.sh', '--once', cwd=self.repo, env=self.env | {'TEST_EDIT': '3'})
+        self.assertIn('human edit', edited.stdout)
         claude_env = self.env | {'AGENT_ID': 'claude-1', 'RELAY_WATCH_CYCLES': '1', 'RELAY_WATCH_INTERVAL': '1'}
         claude = run('bash', '.agent-relay/watchers/claude.sh', cwd=self.repo, env=claude_env)
-        self.assertNotIn('claude-url', claude.stdout)
+        self.assertIn('claude-url', claude.stdout)
         self.assertIn('codex-url', claude.stdout)
         self.assertIn('human-url', claude.stdout)
 
