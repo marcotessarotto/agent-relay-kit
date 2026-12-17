@@ -85,13 +85,19 @@ class ArchiveTest(unittest.TestCase):
             'RELAY_' + name.upper() + '_CHECKOUT': str(path)
             for name, path in checkouts.items()
         }
+        env.pop('RELAY_CODEX_ARGS', None)
         run('bash', str(KIT / 'install.sh'), str(checkouts['gemini']), '--activate', env=env)
         calls = log.read_text()
         self.assertIn('AGENT_ID=claude-1', calls)
         self.assertIn('AGENT_ID=codex-1', calls)
         self.assertIn('AGENT_ID=gemini-1', calls)
         self.assertIn(' -i ', calls)
+        self.assertIn('codex resume --last --sandbox danger-full-access --ask-for-approval never ', calls)
         self.assertTrue(all((path / '.agent-relay' / 'PROTOCOL.md').is_file() for path in checkouts.values()))
+        log.unlink()
+        env['RELAY_CODEX_ARGS'] = '--sandbox workspace-write'
+        run('bash', str(checkouts['codex'] / '.agent-relay' / 'start.sh'), 'start', env=env)
+        self.assertIn('codex --sandbox workspace-write ', log.read_text())
 
 
 if __name__ == '__main__':

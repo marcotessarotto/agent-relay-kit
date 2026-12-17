@@ -89,7 +89,8 @@ Settings are environment variables, so nothing machine-specific is committed:
 | `RELAY_ARCHIVE_SECONDS` | `1800` | Minimum time between successful archive attempts by the active Codex watcher. |
 | `RELAY_CLAUDE_CHECKOUT`, `RELAY_CODEX_CHECKOUT`, `RELAY_GEMINI_CHECKOUT` | (required to start) | Three **separate** checkouts (clones or worktrees), one per agent. |
 | `RELAY_CLAUDE_LAUNCHER`, `RELAY_CODEX_LAUNCHER`, `RELAY_GEMINI_LAUNCHER` | `claude`, `codex`, `gemini` | Agent CLI commands |
-| `RELAY_CLAUDE_ARGS`, `RELAY_CODEX_ARGS`, `RELAY_GEMINI_ARGS` | (none) | Extra CLI arguments, e.g. `--model x`. Split on whitespace; quotes are **not** interpreted. For an option value containing spaces, point the launcher at a small wrapper script. |
+| `RELAY_CLAUDE_ARGS`, `RELAY_GEMINI_ARGS` | (none) | Extra CLI arguments. Split on whitespace; quotes are **not** interpreted. Use a wrapper for values containing spaces. |
+| `RELAY_CODEX_ARGS` | `resume --last --sandbox danger-full-access --ask-for-approval never` | Codex arguments, split on whitespace. Set explicitly to override; an empty value starts a plain new session. |
 | `RELAY_GEMINI_PROMPT_FLAG` | `-i` | Interactive prompt flag; set for your Gemini-compatible launcher, or use a wrapper. An empty value sends the prompt as a positional argument. |
 
 ### Create the coordination branch (once)
@@ -131,10 +132,12 @@ codex resume --last --sandbox danger-full-access --ask-for-approval never
 ```
 
 This grants unrestricted filesystem access and disables command-approval
-prompts. Use it in a trusted environment. With no existing session, start a
-new one first. The launcher defaults to a new session; do not launch a second
-session with the same agent ID. A resumed session needs the usual Relay startup
-prompt and environment settings.
+prompts. Use it in a trusted environment. The launcher uses this command by
+default and supplies the Relay startup prompt. Codex CLI 0.175.0 opened a new
+session in a fresh directory without a previous session; other versions may
+behave differently. Attach and verify the session, and do not launch a second
+session with the same agent ID. Set `RELAY_CODEX_ARGS` to choose another
+permission mode or an empty value for a plain new session.
 
 The `codex-1` watcher attempts to archive every Redis stream message in
 `.agent-relay/chat/` on the coordination branch every 30 minutes while active,

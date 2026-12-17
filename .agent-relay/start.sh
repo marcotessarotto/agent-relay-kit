@@ -53,7 +53,8 @@ case $1 in
         codex=$(realpath -s -- "$codex")
         gemini=$(realpath -s -- "$gemini")
         read -r -a claude_args <<< "${RELAY_CLAUDE_ARGS:-}"
-        read -r -a codex_args <<< "${RELAY_CODEX_ARGS:-}"
+        codex_default_args='resume --last --sandbox danger-full-access --ask-for-approval never'
+        read -r -a codex_args <<< "${RELAY_CODEX_ARGS-$codex_default_args}"
         read -r -a gemini_args <<< "${RELAY_GEMINI_ARGS:-}"
         gemini_prompt_flag=${RELAY_GEMINI_PROMPT_FLAG--i}
         settings=(-e "PATH=$PATH" -e "RELAY_REPO=$relay_repo" -e "RELAY_BASE=$relay_base"
