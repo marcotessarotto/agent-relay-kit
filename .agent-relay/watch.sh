@@ -36,11 +36,11 @@ github_updates() {
         return 1
     timeout 10s gh api --paginate --slurp \
         "repos/$relay_repo/issues/comments?since=$since&per_page=100" |
-        jq -c '.[][] | {kind: "comment", url: .html_url, date: .updated_at}' ||
+        jq -c --arg agent "$agent" '.[][] | select((.body // "") as $body | ["[" + $agent + "]", "[Review by " + $agent + "]", "[CLAIMED by " + $agent + "]"] | any(. as $tag | $body | startswith($tag)) | not) | {kind: "comment", url: .html_url, date: .updated_at}' ||
         return 1
     timeout 10s gh api --paginate --slurp \
         "repos/$relay_repo/pulls/comments?since=$since&per_page=100" |
-        jq -c '.[][] | {kind: "inline review comment", url: .html_url, date: .updated_at}' ||
+        jq -c --arg agent "$agent" '.[][] | select((.body // "") as $body | ["[" + $agent + "]", "[Review by " + $agent + "]", "[CLAIMED by " + $agent + "]"] | any(. as $tag | $body | startswith($tag)) | not) | {kind: "inline review comment", url: .html_url, date: .updated_at}' ||
         return 1
     pulls=$(timeout 10s gh api graphql -f owner="${relay_repo%/*}" -f name="${relay_repo#*/}" -f query='
       query($owner: String!, $name: String!) {
@@ -48,25 +48,26 @@ github_updates() {
           pullRequests(first: 30, orderBy: {field: UPDATED_AT, direction: DESC}) {
             nodes {
               number title state url updatedAt headRefOid
-              reviews(last: 10) { nodes { submittedAt state url } }
+              reviews(last: 10) { nodes { submittedAt state url body } }
             }
           }
         }
       }') || return 1
-    jq -ce --arg since "$since" '
+    jq -ce --arg since "$since" --arg agent "$agent" '
       .data.repository.pullRequests.nodes
       | [
           (.[] | select(.updatedAt > $since) |
             {kind: "pull request", number, title, state, url, head: .headRefOid}),
           (.[] | .number as $pr | .reviews.nodes[] |
             select(.submittedAt != null and .submittedAt > $since) |
+            select((.body // "") as $body | ["[" + $agent + "]", "[Review by " + $agent + "]", "[CLAIMED by " + $agent + "]"] | any(. as $tag | $body | startswith($tag)) | not) |
             {kind: "review", number: $pr, state, url, date: .submittedAt})
         ]
     ' <<< "$pulls" | jq -c '.[]'
 }
 
 repository_updates() {
-    local since previous_base='' previous_coord='' cutoff base coord notes='' temporary
+    local since previous_base='' previous_coord='' cutoff base coord notes='' temporary paths path significant
     since=$(date -u -d '1 minute ago' +%FT%TZ)
     if [[ -s "$state" ]]; then
         read -r since previous_base previous_coord < "$state"
@@ -85,7 +86,16 @@ repository_updates() {
         printf 'Base branch changed: %s %s\n' "$relay_base" "$base"
     fi
     if [[ -n "$previous_coord" && "$coord" != "$previous_coord" ]]; then
-        printf 'Coordination branch changed: %s %s\n' "$relay_coord" "$coord"
+        significant=0
+        if [[ "$previous_coord" == '-' || "$coord" == '-' ]] ||
+            ! paths=$(timeout 10s git -C "$relay_root" diff --name-only "$previous_coord" "$coord"); then
+            significant=1
+        else
+            while IFS= read -r path; do
+                [[ -z "$path" || "$path" == .agent-relay/chat/* || "$path" == .agent-relay/agents/* ]] || significant=1
+            done <<< "$paths"
+        fi
+        if (( significant )); then printf 'Coordination branch changed: %s %s\n' "$relay_coord" "$coord"; fi
     fi
     if [[ -n "$notes" ]]; then printf '%s\n' "$notes"; fi
     temporary=$(mktemp "$state.XXXXXX") || return 1

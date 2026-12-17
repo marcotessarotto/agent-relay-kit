@@ -249,6 +249,57 @@ else:
         cursor = run('redis-cli', '-n', '5', '--raw', 'GET', prefix + ':cursor:codex-1', env=env).stdout.strip()
         self.assertEqual(cursor, entries[1099][0])
 
+    def test_archive_only_coordination_change_is_quiet_but_lock_change_is_visible(self):
+        codex_env = self.env | {'RELAY_OFFLINE': '1'}
+        claude_env = self.env | {'RELAY_OFFLINE': '1', 'AGENT_ID': 'claude-1', 'RELAY_WATCH_CYCLES': '1', 'RELAY_WATCH_INTERVAL': '1'}
+        run('bash', '.agent-relay/watchers/codex.sh', '--once', cwd=self.repo, env=codex_env)
+        run('bash', '.agent-relay/watchers/claude.sh', cwd=self.repo, env=claude_env)
+        run('redis-cli', '-n', '5', 'XADD', 'agent-relay:v1:test/project:messages', '*', 'from', 'claude-1', 'to', 'claude-1', 'type', 'STATUS', 'body', 'own', env=self.env)
+        run('bash', '.agent-relay/archive.sh', cwd=self.repo, env=codex_env)
+        codex = run('bash', '.agent-relay/watchers/codex.sh', '--once', cwd=self.repo, env=codex_env)
+        claude = run('bash', '.agent-relay/watchers/claude.sh', cwd=self.repo, env=claude_env)
+        self.assertNotIn('"git"', codex.stdout)
+        self.assertNotIn('Coordination branch changed', claude.stdout)
+        other = self.root / 'coord-editor'
+        run('git', 'clone', '--branch', 'agent-relay-state', str(self.bare), str(other))
+        run('git', 'config', 'user.name', 'test', cwd=other)
+        run('git', 'config', 'user.email', 'test@example.invalid', cwd=other)
+        lock = other / '.agent-relay' / 'locks' / 'issue-99.json'
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        lock.write_text('{}\n')
+        run('git', 'add', '.agent-relay/locks/issue-99.json', cwd=other)
+        run('git', 'commit', '-m', 'claim', cwd=other)
+        run('git', 'push', 'origin', 'HEAD:agent-relay-state', cwd=other)
+        codex = run('bash', '.agent-relay/watchers/codex.sh', '--once', cwd=self.repo, env=codex_env)
+        claude = run('bash', '.agent-relay/watchers/claude.sh', cwd=self.repo, env=claude_env)
+        self.assertIn('.agent-relay/locks/issue-99.json', codex.stdout)
+        self.assertIn('Coordination branch changed', claude.stdout)
+
+    def test_self_tagged_comments_are_filtered_but_human_comments_remain(self):
+        gh = self.bin / 'gh'
+        gh.write_text('''#!/usr/bin/env python3
+import json, sys
+from datetime import datetime, timezone
+now = datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00', 'Z')
+args = ' '.join(sys.argv)
+if 'graphql' in args:
+    print(json.dumps({'data': {'repository': {'pullRequests': {'nodes': []}}}}))
+elif '/issues/comments?' in args:
+    print(json.dumps([[{'id': i, 'updated_at': now, 'body': body, 'html_url': url} for i, body, url in [(1, '[claude-1] own', 'claude-url'), (2, '[codex-1] own', 'codex-url'), (3, 'human', 'human-url')]]]))
+else:
+    print('[[]]')
+''')
+        gh.chmod(0o755)
+        codex = run('bash', '.agent-relay/watchers/codex.sh', '--once', cwd=self.repo, env=self.env)
+        self.assertNotIn('codex-url', codex.stdout)
+        self.assertIn('claude-url', codex.stdout)
+        self.assertIn('human-url', codex.stdout)
+        claude_env = self.env | {'AGENT_ID': 'claude-1', 'RELAY_WATCH_CYCLES': '1', 'RELAY_WATCH_INTERVAL': '1'}
+        claude = run('bash', '.agent-relay/watchers/claude.sh', cwd=self.repo, env=claude_env)
+        self.assertNotIn('claude-url', claude.stdout)
+        self.assertIn('codex-url', claude.stdout)
+        self.assertIn('human-url', claude.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
