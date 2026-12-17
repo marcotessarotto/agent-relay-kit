@@ -22,12 +22,12 @@ protection) stay authoritative.
 | **Redis stream** | Fast agent-to-agent messages (`QUESTION`, `PROPOSAL`, `REVIEW_REQUEST`, …), namespaced per repository. Falls back to files in git if Redis is down. |
 | **Cross-agent review** | Each PR is reviewed by a different top-level agent, tied to an exact commit. |
 | **Restart checkpoints** | Each agent records its claims, pending messages and Redis cursor, so a rebooted agent resumes where it left off. |
-| **Watcher** (`.agent-relay/watch.sh`) | Checks git and GitHub without changing the active checkout. The Codex watcher also publishes the chat archive to the coordination branch. Every minute it checks (new Issues, comments, PR updates, inline review comments, and reviews among the 30 most recently updated PRs) and waits for Redis messages. It wakes its agent **only when something is new**, or after `RELAY_WATCH_CYCLES` quiet minutes (default 10). |
+| **Watchers** (`.agent-relay/watchers/`) | Separate Claude, Codex and Gemini entrypoints check GitHub, Git and Redis without switching the active checkout. The Codex watcher also publishes chat to the coordination branch. |
 | **Launcher** (`.agent-relay/start.sh`) | Starts three agents in `tmux`, shows status, and stops them gracefully. |
 
 ## Requirements
 
-- Linux with GNU coreutils (`mv -T`, `date -d`, `timeout`); macOS is untested
+- Linux with GNU coreutils (`mv -T`, `date -d`, `timeout`) and `flock`; macOS is untested
 - `git`, `gh` (authenticated, with push access), `bash` 4.4+, `jq`
 - `redis-server` + `redis-cli` 7 or newer (local is fine). The watcher uses
   `redis-cli --json` and `jq`.
@@ -148,6 +148,25 @@ messages are already separate files on the coordination branch. Check that
 Redis persistence is suitable for your environment; no archive can recover
 messages lost before export. Avoid secrets and personal data in IPC.
 
+### Watchers
+
+The installed overlay includes `.agent-relay/watchers/claude.sh`,
+`.agent-relay/watchers/codex.sh`, and `.agent-relay/watchers/gemini.sh`.
+The Claude and Gemini entrypoints share the background-and-restart watcher;
+they return after an event or four quiet hours. Codex uses its own quiet
+foreground check/Redis loop, adapted from scratchpad. Its checks include all
+open PR heads, issue and comment feeds, review comments, and reviews of
+recently updated PRs; the background watcher checks a bounded set of recent
+PR reviews. All use repository-namespaced Redis keys and separate state and
+cursors. Redis recovery reports that fallback messages need checking. Each
+uses a local `flock` to reject a duplicate watcher in the same checkout;
+that lock cannot detect another checkout or host, so keep one reader per ID.
+Archive-only and agent-checkpoint-only coordination commits are quiet, but
+intervening lock or message changes still generate an event. Tagged comments
+are also reported: tags alone cannot prove who wrote or edited a comment.
+For Antigravity, run the background watcher with GitHub and Redis network
+access; a network-isolated task cannot perform the required checks.
+
 ## Smoke test
 
 Create the coordination branch first (see [Configure](#configure)).
@@ -267,7 +286,7 @@ can be added to the example's `env`. Tools:
 - `relay_who`: list agents with a live presence key (advisory).
 
 Use one reader per agent: for a given `AGENT_ID`, either the MCP server or the
-Redis part of `watch.sh` reads and acks messages, never both. When the MCP
+Redis part of the selected watcher reads messages, never both. When the MCP
 server is the reader, run the watcher with `RELAY_WATCH_REDIS=0`: it keeps
 checking git and GitHub but leaves the Redis stream and cursor alone. The full
 contract is in [docs/mcp-spec.md](docs/mcp-spec.md).
