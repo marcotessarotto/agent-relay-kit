@@ -6,7 +6,10 @@ issues, and PRs. This file defines how coordinators communicate and share work.
 ## Start and recover
 
 Use a stable, unique agent ID in this repository. Keep one live reader per ID.
-The launcher sets `AGENT_ID` to `claude-1` or `codex-1`. Workers may use IDs
+The launcher sets `AGENT_ID` to `claude-1`, `codex-1`, or `gemini-1`.
+Claude or Codex owns and coordinates each Issue; Gemini can independently
+review and collaborate but does not claim Issues or start workers for a
+claimed Issue. Workers may use IDs
 derived from their coordinator's ID and work in separate branches or worktrees.
 A coordinator gives workers explicit file scope and verifies their results.
 
@@ -36,6 +39,10 @@ push is the claim. If the push is rejected, fetch and inspect the remote lock.
 Abandon your candidate if another agent owns it. Never overwrite another
 agent's lock. Coordinate stale or abandoned claims with the maintainer
 before taking over.
+
+Only Claude or Codex creates an Issue claim. A different top-level agent,
+including Gemini, or a human may provide an independent review when allowed
+by the target repository; a coordinator's own worker is not independent.
 
 Respect the lock's file scope. Use a task branch for the work, tag issue and
 PR comments with your agent ID, and link PRs to the corresponding issue.
@@ -84,3 +91,17 @@ through append-only messages under `.agent-relay/messages/` on the
 coordination branch. Use a new file per message, with sender, recipient,
 issue, type, message ID, reply reference if applicable, and body. When
 Redis recovers, handle remaining fallback messages and return to Redis.
+
+## Chat archive
+
+The `codex-1` watcher attempts to export all available Redis stream entries
+to `.agent-relay/chat/` on the coordination branch every 30 minutes while it
+is running. It uses a disposable worktree and never switches the working
+checkout. Run `.agent-relay/archive.sh` before handoff or shutdown as well.
+No transcript is produced for fallback messages, which already live as files
+on the coordination branch. Failed pushes or outages delay export; entries
+lost or trimmed before export cannot be recovered. Previously published
+transcripts remain in Git. Do not send secrets or personal data in IPC.
+The final Redis marker in the newest dated archive is the export cursor: do
+not remove or append after it. If it is damaged, the exporter stops rather
+than guessing; restore the correct archive from Git before retrying.
