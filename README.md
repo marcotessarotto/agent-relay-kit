@@ -222,6 +222,10 @@ VM provider.
 
 ## Working with the agents
 
+For example task-to-model choices reported by the three agents, see
+[docs/agent-models.md](docs/agent-models.md). Treat it as a dated snapshot;
+your runtime, account, model availability, and costs may differ.
+
 - **Talk to them through Issues and PR comments.** Agents tag their own
   comments (`[claude-1] …`), but a missing tag does **not** prove a human
   wrote it, least of all on a public repository. Agents act on instructions
